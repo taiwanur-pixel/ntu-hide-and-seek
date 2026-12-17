@@ -120,10 +120,6 @@ return inside;
 const DEFAULT_CONFIG = {
 missionMs: 5 * 60 * 1000, // 任務限時 5 分鐘
 exposeMs: 60 * 1000, // 行蹤暴露 60 秒
-hunterIdleMs: 15 * 60 * 1000, // 獵人 15 分鐘沒感染人 -> 暴露
-pingMs: 3 * 60 * 1000, // ping 快照間隔 3 分鐘
-pingFastMs: 60 * 1000, // 最後 10 分鐘 ping 間隔 1 分鐘
-pingFastWindowMs: 10 * 60 * 1000,
 survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50
 checkinRadiusM: 40,
 photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
@@ -137,10 +133,6 @@ outOfBoundsPenaltyCap: 200, // 之後每次扣分上限
 const FAST_CONFIG = {
 missionMs: 60 * 1000,
 exposeMs: 15 * 1000,
-hunterIdleMs: 60 * 1000,
-pingMs: 20 * 1000,
-pingFastMs: 10 * 1000,
-pingFastWindowMs: 60 * 1000,
 survivalMs: 30 * 1000,
 checkinRadiusM: 40,
 photoSimilarityThreshold: 0.5,
@@ -179,7 +171,8 @@ isHost:!!isHost, role: null, // 'hunter' | 'runner'
 pos: null, posAt: null,
 missionId: null, missionDeadline: null, lastMissionId: null,
 exposedUntil: null, exposedTo: null, // 'hunter' | 'runner'
-hunterSince: null, lastInfectionAt: null, runnerSince: null, lastSurvivalAt: null,
+hunterSnapshot: null, // 打卡成功獎勵：{ at, hunters: [{id,name,lat,lng}] }，只有本人看得到
+hunterSince: null, runnerSince: null, lastSurvivalAt: null,
 scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, penalty: 0},
 outSince: null, outLevel: 0, outNextDeductAt: null, // 出界計時／遞增扣分階級／下次扣分時間
 missionsDone: 0, infections: 0,
@@ -296,7 +289,7 @@ outOfBounds: p.outSince !== null,
 };
 }
 
-// Tailored state for one viewer (chat permissions, snapshot/exposure visibility).
+// Tailored state for one viewer (chat permissions, exposure visibility).
 function stateFor(room, viewer) {
 const t = now();
 const players = [...room.players.values()];
@@ -314,15 +307,6 @@ p.exposedTo === viewer.role)
 .map(p => ({ id: p.id, name: p.name, role: p.role, lat: p.pos.lat, lng: p.pos.lng,
 exposedUntil: p.exposedUntil}));
 
-// Latest ping snapshot, filtered to opposing role.
-let snapshot = null;
-if (room.snapshot && viewer.role) {
-snapshot = {
-at: room.snapshot.at,
-positions: room.snapshot.positions.filter(s => s.role!== viewer.role),
-};
-}
-
 return {
 code: room.code, status: room.status, durationMin: room.durationMin,
 startedAt: room.startedAt, endsAt: room.endsAt, serverNow: t,
@@ -336,6 +320,9 @@ score: totalScore(viewer), scores: viewer.scores,
 mission: mission? {...mission, deadline: viewer.missionDeadline,
 referenceUrl: referencePhotoUrl(mission.id)}: null,
 exposedUntil: viewer.exposedUntil && viewer.exposedUntil > t? viewer.exposedUntil: null,
+// Mission reward snapshot: only the runner who earned it sees it, frozen
+// at check-in time; cleared on infection / game end.
+hunterSnapshot: viewer.role === 'runner' ? viewer.hunterSnapshot : null,
 hunterSince: viewer.hunterSince,
 outSince: viewer.outSince,
 outDeadline: viewer.outSince !== null && viewer.outNextDeductAt === null
@@ -344,7 +331,7 @@ outNextDeductAt: viewer.outNextDeductAt,
 outNextPenalty: viewer.outNextDeductAt !== null
 ? outPenaltyForLevel(room, viewer.outLevel) : null,
 },
-liveExposed, snapshot,
+liveExposed,
 messages: room.messages.filter(m => canSeeChannel(m.channel)).slice(-200),
 ranking: room.status === 'ended'
 ? players.map(p => ({...publicPlayer(p),
@@ -371,6 +358,7 @@ function endGame(room, wipeout) {
 if (room.status === 'ended') return;
 room.status = 'ended';
 room.endedAt = now();
+for (const p of room.players.values()) p.hunterSnapshot = null;
 room.wipeout =!!wipeout;
 if (wipeout) {
 for (const p of room.players.values()) {
@@ -394,10 +382,9 @@ const t = now();
 room.status = 'playing';
 room.startedAt = t;
 room.endsAt = t + room.durationMin * 60 * 1000;
-room.nextPingAt = t + room.config.pingMs;
 shuffled.forEach((p, i) => {
 if (i < hunterCount) {
-p.role = 'hunter'; p.hunterSince = t; p.lastInfectionAt = t;
+p.role = 'hunter'; p.hunterSince = t;
 } else {
 p.role = 'runner'; p.runnerSince = t; p.lastSurvivalAt = t;
 drawMission(room, p);
@@ -407,7 +394,7 @@ announce(room, `遊戲開始！共 ${total} 人，初始獵人 ${hunterCount} �
 broadcast(room);
 }
 
-// 1-second game tick: mission timeouts, exposure end, hunter idle, ping, survival, end.
+// 1-second game tick: mission timeouts, exposure end, survival, end.
 setInterval(() => {
 const t = now();
 for (const room of rooms.values()) {
@@ -443,30 +430,8 @@ drawMission(room, p);
 }
 changed = true;
 }
-// Hunter idle -> expose live location to runners
-if (p.role === 'hunter' && p.lastInfectionAt &&
-t - p.lastInfectionAt >= cfg.hunterIdleMs &&
-!(p.exposedUntil && p.exposedUntil > t)) {
-p.exposedUntil = t + cfg.exposeMs; p.exposedTo = 'runner';
-p.lastInfectionAt = t; // restart idle clock
-announce(room, `獵人 ${p.name} 太久沒有感染任何人，行蹤暴露中`);
-changed = true;
-}
 }
 
-// Ping snapshot
-if (t >= room.nextPingAt) {
-room.snapshot = {
-at: t,
-positions: [...room.players.values()]
-.filter(p => p.pos && p.role)
-.map(p => ({ id: p.id, name: p.name, role: p.role,
-lat: p.pos.lat, lng: p.pos.lng})),
-};
-const remaining = room.endsAt - t;
-room.nextPingAt = t + (remaining <= cfg.pingFastWindowMs? cfg.pingFastMs: cfg.pingMs);
-changed = true;
-}
 if (changed) broadcast(room);
 }
 }, 1000);
@@ -548,8 +513,8 @@ config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.co
 cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
   Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
 return cfg; })(),
-players: new Map(), messages: [], snapshot: null,
-startedAt: null, endsAt: null, endedAt: null, nextPingAt: null, wipeout: false,
+players: new Map(), messages: [],
+startedAt: null, endsAt: null, endedAt: null, wipeout: false,
 createdAt: now(),
 };
 const host = makePlayer(body.name, true);
@@ -670,6 +635,17 @@ similarity, threshold });
 player.scores.mission += 100;
 player.missionsDone += 1;
 player.lastMissionId = cp.id;
+// Mission reward (user decision 2026-12-17): successful runner gets a
+// one-time frozen snapshot of all hunters' current positions (only they
+// see it; no live updates). Replaced on next successful check-in,
+// cleared on infection / game end.
+player.hunterSnapshot = {
+at: t,
+hunters: [...room.players.values()]
+.filter(p => p.role === 'hunter' && p.pos &&
+Number.isFinite(p.pos.lat) && Number.isFinite(p.pos.lng))
+.map(p => ({ id: p.id, name: p.name, lat: p.pos.lat, lng: p.pos.lng })),
+};
 // 公布只給名字與打卡照片，不透露任務點名稱，獵人自行從照片背景判斷位置
 announce(room, `${player.name} 完成打卡`,
 photo? { photo, photoMime: 'image/jpeg'}: null);
@@ -700,11 +676,12 @@ sharers = [catcher];
 }
 const share = splitShare(sharers.length);
 player.role = 'hunter';
-player.hunterSince = t; player.lastInfectionAt = t;
+player.hunterSince = t;
 player.missionId = null; player.missionDeadline = null;
 player.exposedUntil = null; player.exposedTo = null;
+player.hunterSnapshot = null; // infected: snapshot reward cleared
 for (const h of sharers) {
-h.scores.infection += share; h.infections += 1; h.lastInfectionAt = t;
+h.scores.infection += share; h.infections += 1;
 }
 const alive = [...room.players.values()].filter(p => p.role === 'runner').length;
 announce(room, sharers.length > 1
