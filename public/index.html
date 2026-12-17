@@ -122,7 +122,7 @@
       <h3>🏆 計分</h3>
       <ul>
         <li>任務成功 +100 分；存活每 10 分鐘 +50 分。</li>
-        <li>感染一人 +500 分。</li>
+        <li>感染一人 +500 分：被抓時在逃跑者 20 公尺內的獵人平分（四捨五入到十位數）；附近沒有獵人時，由被抓的人選一位獵人拿全分。</li>
         <li>全滅獎勵：獵人當獵人的分鐘數 × 5 分（沒全滅就沒有）。</li>
         <li>被感染後，逃跑期間的分數會保留，兩邊一起算。</li>
       </ul>
@@ -261,8 +261,11 @@
   <div class="box">
     <h2>確認被感染？</h2>
     <p class="muted">你將變成獵人，離開逃跑者頻道、加入獵人頻道。逃跑期間的分數會保留。</p>
-    <label class="muted">是誰抓到你的？（給他 +500 分，可不選）</label>
-    <select id="catcherSel"><option value="">不指定</option></select>
+    <p class="muted">感染分數 500 分會平分給你 20 公尺內的獵人。</p>
+    <div id="catcherFallback" class="hidden">
+      <label class="muted">附近沒有獵人（可能 GPS 誤差），是誰抓到你的？（給他 +500 分）</label>
+      <select id="catcherSel"><option value="">請選擇獵人</option></select>
+    </div>
     <div class="row">
       <button class="secondary" id="infectCancel">取消</button>
       <button class="danger" id="infectConfirm">確認感染</button>
@@ -295,7 +298,7 @@ async function api(path, body) {
   const r = await fetch(path, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  if (!r.ok) { const e = new Error(data.error || ('HTTP ' + r.status)); e.data = data; throw e; }
   return data;
 }
 function saveSession() { localStorage.setItem('ntuHideSeek', JSON.stringify(session)); }
@@ -696,8 +699,9 @@ $('simPosBtn').onclick = () => {
   } else toast('目前沒有任務');
 };
 $('infectBtn').onclick = () => {
+  $('catcherFallback').classList.add('hidden');
   const sel = $('catcherSel');
-  sel.innerHTML = '<option value="">不指定</option>' +
+  sel.innerHTML = '<option value="">請選擇獵人</option>' +
     state.players.filter(p => p.role === 'hunter')
       .map(p => '<option value="' + p.id + '">' + escapeHtml(p.name) + '</option>').join('');
   $('infectModal').style.display = 'flex';
@@ -709,7 +713,12 @@ $('infectConfirm').onclick = async () => {
       { token: session.token, type: 'infect', catcherId: $('catcherSel').value || undefined });
     $('infectModal').style.display = 'none';
     toast('🧟 你已變成獵人，去抓其他人！');
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (e.data && e.data.needCatcher) {
+      $('catcherFallback').classList.remove('hidden');
+      toast('附近沒有獵人，請選擇抓到你的獵人再確認');
+    } else toast(e.message);
+  }
 };
 
 // ---------- 聊天 ----------
