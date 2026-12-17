@@ -127,6 +127,8 @@ offlineMs: 60 * 1000, // 60 秒無活動（且無 SSE 連線）標示離線
 offlineKickMs: 10 * 60 * 1000, // 連續離線 10 分鐘自動移出
 checkinRadiusM: 40,
 radarRadiusM: 100, // 獵人雷達：最近逃跑者在 100 公尺內時顯示距離（不給方向／位置）
+intuitionIntervalMs: 5 * 60 * 1000, // 獵人直覺：連續 5 分鐘沒抓到人觸發（獵人劣勢補償）
+intuitionDurationMs: 10 * 1000, // 獵人直覺快照顯示 10 秒（凍結位置，不是即時追蹤）
 photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
 outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
 outOfBoundsGraceMs: 60 * 1000, // 開局 60 秒內不判定出界（散開／定位穩定）
@@ -144,6 +146,8 @@ offlineMs: 60 * 1000, // 快速測試不縮短離線判定（測試以 config �
 offlineKickMs: 10 * 60 * 1000,
 checkinRadiusM: 40,
 radarRadiusM: 100,
+intuitionIntervalMs: 30 * 1000, // 快速測試：30 秒沒抓到人觸發獵人直覺
+intuitionDurationMs: 5 * 1000,
 photoSimilarityThreshold: 0.5,
 outOfBoundsMs: 5 * 1000,
 outOfBoundsGraceMs: 0,
@@ -302,6 +306,35 @@ if (p.role === 'hunter') snap[p.id] = nearestRunnerDistanceM(room, p);
 return snap;
 }
 
+// Hunter intuition (user decision 2026-12-17): hunter disadvantage
+// compensation. If no infection happens for config.intuitionIntervalMs
+// continuously (team-wide; timer starts at hide-phase end and resets on
+// every infection and every trigger), all hunters see a frozen snapshot
+// of every alive runner's current position for config.intuitionDurationMs.
+// Announced to everyone so runners know to move. The snapshot lives only
+// in hunter state during that window — runners never receive other
+// runners' coordinates through it.
+function intuitionSnapshotFor(room, viewer, t = now()) {
+if (viewer.role !== 'hunter' || !room.intuitionSnapshot ||
+room.intuitionSnapshot.until <= t) return null;
+const aliveIds = new Set([...room.players.values()]
+.filter(p => p.role === 'runner').map(p => p.id));
+return { at: room.intuitionSnapshot.at, until: room.intuitionSnapshot.until,
+runners: room.intuitionSnapshot.runners.filter(r => aliveIds.has(r.id)) };
+}
+function triggerIntuition(room, t) {
+room.intuitionSnapshot = {
+at: t, until: t + room.config.intuitionDurationMs,
+runners: [...room.players.values()]
+.filter(p => p.role === 'runner' && p.pos &&
+Number.isFinite(p.pos.lat) && Number.isFinite(p.pos.lng))
+.map(p => ({ id: p.id, name: p.name, lat: p.pos.lat, lng: p.pos.lng })),
+};
+room.intuitionTimerStartedAt = t; // reset: next trigger needs another full interval
+const sec = Math.round(room.config.intuitionDurationMs / 1000);
+announce(room, `🧠 獵人直覺觸發！獵人看到所有逃跑者位置快照 ${sec} 秒，逃跑者快移動！`);
+}
+
 function weightedPick(candidates, pos, rand = Math.random) {
 const hasPos = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lng);
 if (!hasPos) { // GPS unknown -> uniform random fallback
@@ -435,6 +468,9 @@ hunterSnapshot: viewer.role === 'runner' ? viewer.hunterSnapshot : null,
 // Hunter radar: nearest alive runner distance (rounded to 10m) within
 // radarRadiusM, hunt phase only; null for runners / hide / out of range.
 radarDistanceM: nearestRunnerDistanceM(room, viewer),
+// Hunter intuition snapshot: hunters only, frozen, expires after
+// intuitionDurationMs; always null for runners.
+intuitionSnapshot: intuitionSnapshotFor(room, viewer, t),
 hunterSince: viewer.hunterSince,
 outSince: viewer.outSince,
 outDeadline: viewer.outSince !== null && viewer.outNextDeductAt === null
@@ -470,6 +506,8 @@ function endGame(room, wipeout, reason) {
 if (room.status === 'ended') return;
 room.status = 'ended';
 room.endedAt = now();
+room.intuitionSnapshot = null;
+room.intuitionTimerStartedAt = null;
 for (const p of room.players.values()) {
 p.hunterSnapshot = null;
 accountSurvival(room, p, room.endedAt);
@@ -529,6 +567,9 @@ room.status = 'playing';
 room.startedAt = t;
 room.hideEndsAt = t + Math.max(0, Number(room.config.hideMs) || 0);
 room.huntStarted = room.hideEndsAt <= t;
+room.intuitionSnapshot = null;
+// Intuition timer starts when hunting begins (immediately if no hide phase).
+room.intuitionTimerStartedAt = room.huntStarted ? t : null;
 room.endsAt = t + room.durationMin * 60 * 1000;
 shuffled.forEach((p, i) => {
 if (i < hunterCount) {
@@ -554,6 +595,7 @@ broadcast(room);
 function beginHunt(room, t) {
 if (room.status !== 'playing' || room.huntStarted) return;
 room.huntStarted = true;
+room.intuitionTimerStartedAt = room.hideEndsAt;
 for (const p of room.players.values()) {
 if (p.role === 'hunter' && !p.hunterSince) p.hunterSince = room.hideEndsAt;
 if (p.role === 'runner' && !p.missionId && !p.exposedUntil) drawMission(room, p);
@@ -609,6 +651,20 @@ continue;
 if (room.status !== 'playing') { if (changed) broadcast(room); continue; }
 
 if (!room.huntStarted && t >= room.hideEndsAt) beginHunt(room, t);
+
+// Hunter intuition: expire the snapshot, or trigger a new one after a
+// full interval with no infection.
+if (room.intuitionSnapshot && t >= room.intuitionSnapshot.until) {
+room.intuitionSnapshot = null;
+changed = true;
+}
+if (room.huntStarted && room.intuitionTimerStartedAt &&
+t - room.intuitionTimerStartedAt >= cfg.intuitionIntervalMs &&
+[...room.players.values()].some(p => p.role === 'runner') &&
+[...room.players.values()].some(p => p.role === 'hunter')) {
+triggerIntuition(room, t); // announces + broadcasts
+changed = true;
+}
 
 for (const p of room.players.values()) {
 if (evaluateBoundary(room, p, t)) changed = true;
@@ -711,12 +767,14 @@ code: randCode(), status: 'lobby', durationMin, fast,
 config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.config || {})};
 cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
   Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
-for (const k of ['offlineMs', 'offlineKickMs', 'radarRadiusM']) {
+for (const k of ['offlineMs', 'offlineKickMs', 'radarRadiusM',
+'intuitionIntervalMs', 'intuitionDurationMs']) {
 cfg[k] = Number(cfg[k]) > 0 ? Number(cfg[k]) : DEFAULT_CONFIG[k];
 }
 return cfg; })(),
 players: new Map(), messages: [],
 startedAt: null, hideEndsAt: null, huntStarted: false, endsAt: null, endedAt: null, wipeout: false,
+intuitionTimerStartedAt: null, intuitionSnapshot: null,
 createdAt: now(),
 };
 const host = makePlayer(body.name, true);
@@ -916,6 +974,8 @@ player.hunterSince = t;
 player.missionId = null; player.missionDeadline = null;
 player.exposedUntil = null; player.exposedTo = null;
 player.hunterSnapshot = null; // infected: snapshot reward cleared
+room.intuitionTimerStartedAt = t; // a catch resets the intuition timer
+room.intuitionSnapshot = null; // and ends any active intuition snapshot
 for (const h of sharers) {
 h.scores.infection += share; h.infections += 1;
 }
