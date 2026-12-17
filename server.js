@@ -19,6 +19,11 @@ function referencePhotoPath(checkpointId) {
   }
   return null;
 }
+// URL of the reference photo shown on the runner's mission card (angle
+// guidance) and used for similarity; null when no photo installed yet.
+function referencePhotoUrl(checkpointId) {
+  return referencePhotoPath(checkpointId) ? '/api/references/' + checkpointId : null;
+}
 
 // Approximate real coordinates (lat, lng) on NTU campus.
 const CHECKPOINTS = [
@@ -303,7 +308,8 @@ aliveRunners: players.filter(p => p.role === 'runner').length,
 me: {
 id: viewer.id, name: viewer.name, isHost: viewer.isHost, role: viewer.role,
 score: totalScore(viewer), scores: viewer.scores,
-mission: mission? {...mission, deadline: viewer.missionDeadline}: null,
+mission: mission? {...mission, deadline: viewer.missionDeadline,
+referenceUrl: referencePhotoUrl(mission.id)}: null,
 exposedUntil: viewer.exposedUntil && viewer.exposedUntil > t? viewer.exposedUntil: null,
 hunterSince: viewer.hunterSince,
 outSince: viewer.outSince,
@@ -490,8 +496,9 @@ if (req.method === 'GET' && url.pathname === '/api/checkpoints') {
 return json(res, 200, { checkpoints: CHECKPOINTS, boundary: BOUNDARY});
 }
 
-// Reference photo for a checkpoint (used by runner's browser to compute dHash).
-// Only the runner who drew that mission needs it; they already see the target on the map.
+// Reference photo for a checkpoint: shown on the runner's mission card as
+// angle guidance, and used by their browser to compute dHash similarity.
+// Lookup is by known checkpoint id only, so no path traversal is possible.
 if (req.method === 'GET' && parts[0] === 'api' && parts[1] === 'references' && parts[2]) {
 const cp = CHECKPOINTS.find(c => c.id === parts[2]);
 const full = cp && referencePhotoPath(cp.id);
