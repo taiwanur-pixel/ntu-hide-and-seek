@@ -39,7 +39,7 @@ const CHECKPOINTS = [
 { id: 'xinsheng', name: '新生教學館', lat: 25.01840, lng: 121.54360, photoGuide: '拍到教學館正面或招牌'},
 { id: 'law', name: '法律學院', lat: 25.02060, lng: 121.54440, photoGuide: '拍到法律學院建築正面或招牌'},
 { id: 'management1', name: '管學院第一大樓', lat: 25.01580, lng: 121.54350, photoGuide: '拍到管學院第一大樓正面或招牌'},
-{ id: 'engcomplex', name: '工學院綜合大樓', lat: 25.01900, lng: 121.54100, photoGuide: '拍到工學院綜合大樓正面、入口或招牌'},
+{ id: 'women9', name: '女九餐廳', lat: 25.01953, lng: 121.53948, photoGuide: '拍到女九餐廳正面或招牌／入口'},
 { id: 'women1', name: '大一女（女生第一宿舍）', lat: 25.01503, lng: 121.53487, photoGuide: '拍到宿舍建築正面、入口或招牌'},
 { id: 'greenhouse', name: '綠色小屋', lat: 25.01556, lng: 121.53585, photoGuide: '拍到綠色小屋建築正面、入口或招牌'},
 { id: 'mingda', name: '明達館', lat: 25.01970, lng: 121.54380, photoGuide: '拍到明達館正面或招牌'},
