@@ -114,6 +114,7 @@
         <li>初始獵人：總人數的 15%（無條件進位）；9 人以下固定 1 位。</li>
         <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
+        <li>離線：60 秒沒有活動會在玩家清單標示「📴離線」。離線仍算存活，但離線時間不加存活分；結束時還離線的人列入排名但不算存活者（沒有存活獎勵；若剩下的逃跑者都在離線，獵人照全滅拿獎勵）。連續離線滿 10 分鐘自動移出遊戲，10 分鐘內回來分數和身份都保留。</li>
       </ul>
 
       <h3>📍 任務（逃跑者）</h3>
@@ -292,7 +293,7 @@ let session = JSON.parse(localStorage.getItem('ntuHideSeek') || 'null'); // {cod
 let state = null, es = null, myPos = null, simPos = null;
 let map = null, markers = {}, missionMarker = null, myMarker = null;
 let currentChannel = 'all', lastSystemMsgId = null, wakeLock = null;
-let lastPosSent = 0;
+let lastPosSent = 0, heartbeatTimer = null;
 
 const QUICK = {
   all: ['就這？', '抓不到啦', '下一個就是你', '我還活著！'],
@@ -314,6 +315,7 @@ async function api(path, body) {
 function saveSession() { localStorage.setItem('ntuHideSeek', JSON.stringify(session)); }
 function leaveRoom() {
   localStorage.removeItem('ntuHideSeek'); session = null; state = null;
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (es) es.close(); location.reload();
 }
 function fmtTime(ms) {
@@ -358,14 +360,24 @@ function enterRoom(initialState) {
   connectSSE();
   startGeolocation();
   requestWakeLock();
+  // Heartbeat so the server knows we are online even without GPS updates
+  // (offline = 60s without activity and no SSE connection).
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(() => {
+    if (!session) return;
+    api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'heartbeat' }).catch(() => {});
+  }, 10000);
 }
 function connectSSE() {
   if (es) es.close();
   es = new EventSource('/api/rooms/' + session.code + '/events?token=' +
     encodeURIComponent(session.token));
   es.addEventListener('state', e => render(JSON.parse(e.data)));
-  es.addEventListener('kicked', () => {
-    alert('你已被房主移出遊戲');
+  es.addEventListener('kicked', e => {
+    let msg = '你已被移出遊戲';
+    try { msg = JSON.parse(e.data).message || msg; } catch (_) {}
+    alert(msg);
     leaveRoom();
   });
   es.onerror = () => { /* EventSource 會自動重連 */ };
@@ -463,6 +475,7 @@ function playerRows(players, canKick) {
   return players.map(p =>
     '<div class="player"><span>' + escapeHtml(p.name) +
     (p.isHost ? ' 👑' : '') + ' ' + roleTag(p.role) +
+    (p.offline ? ' 📴離線' : '') +
     (p.exposed ? ' ⚠️暴露中' : '') + (p.outOfBounds ? ' 🚧界外' : '') + '</span>' +
     '<span><b>' + p.score + ' 分</b>' +
     (canKick && !p.isHost
@@ -582,7 +595,8 @@ function render(s) {
     $('endTitle').textContent = s.wipeout ? '🧟 獵人全滅獲勝！' : '⏰ 時間到，遊戲結束';
     const head = '<tr><th>玩家</th><th>任務</th><th>存活</th><th>感染</th><th>全滅獎勵</th><th>存活獎勵</th><th>出界扣分</th><th>總分</th></tr>';
     $('rankTable').innerHTML = head + (s.ranking || []).map((p, i) =>
-      '<tr><td>' + (i + 1) + '. ' + escapeHtml(p.name) + ' ' + roleTag(p.role) + '</td>' +
+      '<tr><td>' + (i + 1) + '. ' + escapeHtml(p.name) + ' ' + roleTag(p.role) +
+      (p.offline ? ' 📴離線' : '') + '</td>' +
       '<td>' + p.scores.mission + '</td><td>' + p.scores.survival + '</td>' +
        '<td>' + p.scores.infection + '</td><td>' + p.scores.wipeoutBonus + '</td>' +
       '<td>' + (p.scores.survivorBonus || 0) + '</td>' +
