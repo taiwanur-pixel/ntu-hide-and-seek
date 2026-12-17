@@ -81,6 +81,8 @@
     background:#21262d; color:var(--text); border:1px solid var(--line); font-weight:600; }
   .chatInputRow { display:flex; gap:6px; } .chatInputRow input { flex:1; margin:0; }
   .chatInputRow button { min-height:48px; padding:10px 14px; }
+  #voiceBtn { touch-action:none; -webkit-user-select:none; user-select:none;
+    -webkit-touch-callout:none; }
   #voiceBtn.recording { background:var(--danger); color:#fff; }
   .debug { border:1px dashed var(--warn); }
   .debug button { background:#2a2107; color:#f0c75e; border:1px solid var(--warn);
@@ -233,12 +235,12 @@
       <div class="muted" style="text-align:center;margin-top:8px" id="lobbyInfo"></div>
     </div>
     <div class="card"><h2>玩家</h2><div id="lobbyPlayers"></div></div>
-    <div class="card hidden" id="hostLobbyControls">
-      <h2>房主控制</h2>
-      <p class="muted">需要時可用玩家列右邊的「踢除」按鈕移除玩家。</p>
-    </div>
     <button id="startBtn" style="width:100%" class="hidden">開始遊戲</button>
     <p class="muted" id="waitHost">等待房主開始遊戲…</p>
+    <div class="card hidden" id="hostLobbyControls" style="margin-top:36px">
+      <h2>房主控制</h2>
+      <p class="muted">需要時可用玩家列右邊的「踢除」按鈕移除玩家，會先跳確認。</p>
+    </div>
   </section>
 
   <!-- 遊戲 -->
@@ -280,12 +282,13 @@
       </div>
     </div>
     <button id="infectBtn" class="danger" style="width:100%">🧟 我被感染了</button>
-    <div class="card hidden" id="hostGameControls">
+    <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
+    <!-- 房主控制放遊戲畫面最下方，避免誤觸；結束/踢除都有確認對話框 -->
+    <div class="card hidden" id="hostGameControls" style="margin-top:36px">
       <h2>房主控制</h2>
-      <p class="muted">可提前結束遊戲並結算排名；踢除玩家請用下方玩家列的「踢除」按鈕。</p>
+      <p class="muted">可提前結束遊戲並結算排名；踢除玩家請用上方玩家列的「踢除」按鈕。兩者都會先跳確認，不會誤觸生效。</p>
       <button id="hostEndBtn" class="danger" style="width:100%">提前結束遊戲</button>
     </div>
-    <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
   </section>
 
   <!-- 結算 -->
@@ -359,6 +362,19 @@
   </div>
 </div>
 
+<!-- 房主操作確認（頁面內彈窗，不用原生 confirm：部分內嵌瀏覽器會擋掉
+     confirm() 並直接回傳 false，看起來像按了沒反應） -->
+<div class="modal" id="hostConfirmModal">
+  <div class="box">
+    <h2 id="hostConfirmTitle">確定嗎？</h2>
+    <p class="muted" id="hostConfirmText"></p>
+    <div class="row">
+      <button class="secondary" id="hostConfirmCancel">取消</button>
+      <button class="danger" id="hostConfirmOk">確定</button>
+    </div>
+  </div>
+</div>
+
 <!-- 感染確認 -->
 <div class="modal" id="infectModal">
   <div class="box">
@@ -381,6 +397,7 @@
 <script src="dhash.js"></script>
 <script src="compass.js"></script>
 <script src="invite.js"></script>
+<script src="voice.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -1157,20 +1174,53 @@ $('infectConfirm').onclick = async () => {
 };
 
 // ---------- 房主控制 ----------
+// In-page confirm modal instead of window.confirm(): some in-app webviews
+// suppress confirm() and return false immediately, so the button looked
+// dead ("按了沒反應"). Also render the returned state directly so the end
+// screen shows even if the SSE push is delayed/dropped.
+let hostConfirmResolve = null;
+function hostConfirm(title, text, okLabel) {
+  $('hostConfirmTitle').textContent = title;
+  $('hostConfirmText').textContent = text;
+  $('hostConfirmOk').textContent = okLabel || '確定';
+  $('hostConfirmModal').style.display = 'flex';
+  return new Promise(resolve => { hostConfirmResolve = resolve; });
+}
+function closeHostConfirm(result) {
+  $('hostConfirmModal').style.display = 'none';
+  if (hostConfirmResolve) hostConfirmResolve(result);
+  hostConfirmResolve = null;
+}
+$('hostConfirmOk').onclick = () => closeHostConfirm(true);
+$('hostConfirmCancel').onclick = () => closeHostConfirm(false);
+$('hostConfirmModal').addEventListener('click', e => {
+  if (e.target === $('hostConfirmModal')) closeHostConfirm(false);
+});
 $('hostEndBtn').onclick = async () => {
-  if (!confirm('確定要提前結束遊戲並結算排名嗎？')) return;
+  if (!session) return toast('尚未加入房間');
+  const ok = await hostConfirm('提前結束遊戲？',
+    '確定要提前結束遊戲並結算排名嗎？結束後無法復原。', '結束遊戲');
+  if (!ok) return;
+  const btn = $('hostEndBtn');
+  btn.disabled = true;
   try {
-    await api('/api/rooms/' + session.code + '/action',
+    const data = await api('/api/rooms/' + session.code + '/action',
       { token: session.token, type: 'hostEnd' });
+    if (data.state) render(data.state);
+    toast('🏁 遊戲已結束');
   } catch (e) { toast(e.message); }
+  btn.disabled = false;
 };
 document.addEventListener('click', async e => {
   const btn = e.target.closest('[data-kick]');
   if (!btn || !session) return;
-  if (!confirm('確定要踢除玩家「' + btn.dataset.name + '」嗎？')) return;
+  const ok = await hostConfirm('踢除玩家？',
+    '確定要踢除玩家「' + btn.dataset.name + '」嗎？', '踢除');
+  if (!ok) return;
   try {
-    await api('/api/rooms/' + session.code + '/action',
+    const data = await api('/api/rooms/' + session.code + '/action',
       { token: session.token, type: 'hostKick', targetId: btn.dataset.kick });
+    if (data.state) render(data.state);
     toast('已踢除 ' + btn.dataset.name);
   } catch (err) { toast(err.message); }
 });
@@ -1195,23 +1245,76 @@ function updateChannelTabs(s) {
 document.querySelectorAll('.tabs button').forEach(btn => {
   btn.onclick = () => { currentChannel = btn.dataset.ch; if (state) render(state); };
 });
+// Cache one DOM node per message id and only append new ones. Rebuilding
+// chatBox.innerHTML on every state broadcast replaced the <audio> element
+// mid-playback, which stopped/reset voice messages (root cause of
+// "語音無法播放" while positions/radar kept pushing state).
+const chatNodeCache = new Map();
+let chatRenderedChannel = null, chatRenderedIds = [];
+function chatMsgNode(m) {
+  const cached = chatNodeCache.get(m.id);
+  if (cached) return cached;
+  const div = document.createElement('div');
+  if (m.type === 'system') {
+    div.className = 'msg system';
+    div.innerHTML = '📢 ' + escapeHtml(m.text) + (m.photo
+      ? '<img class="checkinPhoto" alt="打卡照片" src="data:' +
+        escapeHtml(m.photoMime || 'image/jpeg') + ';base64,' + m.photo + '">'
+      : '');
+  } else {
+    div.className = 'msg';
+    const who = '<span class="who">' + escapeHtml(m.fromName) + '</span> ' +
+      roleTag(m.role);
+    if (m.type === 'voice') {
+      const mime = Voice.normalizeMime(m.mime) || 'audio/webm';
+      const src = 'data:' + mime + ';base64,' + m.audio;
+      const probe = document.createElement('audio');
+      if (probe.canPlayType(mime)) {
+        div.innerHTML = who + '<br>';
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.setAttribute('playsinline', '');
+        audio.src = src;
+        audio.addEventListener('error', () =>
+          toast('🎙 這則語音播放失敗（格式 ' + mime + '），請對方重錄一次'));
+        div.appendChild(audio);
+      } else {
+        // e.g. Android-recorded webm/opus on iPhone Safari: show a clear
+        // fallback instead of a dead player.
+        div.innerHTML = who + '<br><span class="muted">🎙 語音訊息（' + mime +
+          '）此裝置無法播放，請對方用 iPhone 錄或改打字</span> ' +
+          '<a href="' + src + '" download="voice-message">下載</a>';
+      }
+    } else {
+      div.innerHTML = who + '：' + escapeHtml(m.text);
+    }
+  }
+  chatNodeCache.set(m.id, div);
+  return div;
+}
 function renderChat(s) {
   const box = $('chatBox');
   const msgs = s.messages.filter(m => m.channel === currentChannel);
-  box.innerHTML = msgs.map(m => {
-    if (m.type === 'system') {
-      let html = '<div class="msg system">📢 ' + escapeHtml(m.text);
-      if (m.photo) html += '<img class="checkinPhoto" alt="打卡照片" src="data:' +
-        escapeHtml(m.photoMime || 'image/jpeg') + ';base64,' + m.photo + '">';
-      return html + '</div>';
+  const ids = msgs.map(m => m.id);
+  const sameChannel = chatRenderedChannel === currentChannel;
+  const isPrefix = sameChannel && chatRenderedIds.length <= ids.length &&
+    chatRenderedIds.every((id, i) => id === ids[i]);
+  if (isPrefix && chatRenderedIds.length === ids.length) return; // no change
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  if (isPrefix && chatRenderedIds.length) {
+    for (const m of msgs.slice(chatRenderedIds.length)) {
+      box.appendChild(chatMsgNode(m));
     }
-    const who = '<span class="who">' + escapeHtml(m.fromName) + '</span> ' + roleTag(m.role);
-    if (m.type === 'voice')
-      return '<div class="msg">' + who + '<br><audio controls src="data:' +
-        escapeHtml(m.mime || 'audio/webm') + ';base64,' + m.audio + '"></audio></div>';
-    return '<div class="msg">' + who + '：' + escapeHtml(m.text) + '</div>';
-  }).join('') || '<div class="muted">尚無訊息</div>';
-  box.scrollTop = box.scrollHeight;
+  } else {
+    box.replaceChildren(...(msgs.length
+      ? msgs.map(chatMsgNode)
+      : [Object.assign(document.createElement('div'),
+          { className: 'muted', textContent: '尚無訊息' })]));
+  }
+  chatRenderedChannel = currentChannel;
+  chatRenderedIds = ids;
+  if (nearBottom || !sameChannel) box.scrollTop = box.scrollHeight;
 }
 async function sendChat(text) {
   if (!text.trim()) return;
@@ -1225,22 +1328,32 @@ $('chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('send
 
 // 語音訊息：按住錄音、放開送出（最長 15 秒）
 let recorder = null, recChunks = [], recStart = 0, recTimer = null;
+let voiceHeld = false; // finger still down while getUserMedia resolves
 const voiceBtn = $('voiceBtn');
 async function startRec(e) {
   e.preventDefault();
+  if (voiceHeld) return;
+  voiceHeld = true;
   if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
+    voiceHeld = false;
     return toast('此瀏覽器不支援錄音');
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    recorder = new MediaRecorder(stream);
+    // Prefer mp4/aac so iPhones can play it; fall back to webm/opus.
+    const mimeType = Voice.pickRecorderMime(
+      MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported.bind(MediaRecorder));
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
     recChunks = []; recStart = Date.now();
-    recorder.ondataavailable = ev => recChunks.push(ev.data);
+    recorder.ondataavailable = ev => { if (ev.data && ev.data.size) recChunks.push(ev.data); };
+    recorder.onerror = () => toast('🎙 錄音失敗，請再試一次');
     recorder.onstop = async () => {
       stream.getTracks().forEach(t => t.stop());
       voiceBtn.classList.remove('recording'); voiceBtn.textContent = '🎙';
-      const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' });
-      if (blob.size < 500) return;
+      const type = Voice.normalizeMime(recorder.mimeType) || 'audio/webm';
+      const blob = new Blob(recChunks, { type });
+      if (blob.size < 500) return toast('🎙 錄音太短，按住講完再放開');
       const base64 = await new Promise(resolve => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result).split(',')[1]);
@@ -1249,23 +1362,32 @@ async function startRec(e) {
       try {
         await api('/api/rooms/' + session.code + '/action', {
           token: session.token, type: 'chat', channel: currentChannel, kind: 'voice',
-          audio: base64, mime: blob.type,
+          audio: base64, mime: type,
           durationSec: Math.round((Date.now() - recStart) / 1000),
         });
       } catch (err) { toast(err.message); }
     };
-    recorder.start();
+    recorder.start(250); // timeslice: chunks arrive during recording
     voiceBtn.classList.add('recording'); voiceBtn.textContent = '🔴';
     recTimer = setTimeout(stopRec, 15000);
-  } catch (_) { toast('麥克風權限被拒絕，無法錄語音訊息'); }
+    // Released before the mic stream was ready: stop right away instead of
+    // recording on until the 15s cap.
+    if (!voiceHeld) stopRec();
+  } catch (_) {
+    voiceHeld = false;
+    toast('麥克風權限被拒絕，無法錄語音訊息');
+  }
 }
 function stopRec() {
+  voiceHeld = false;
   clearTimeout(recTimer);
   if (recorder && recorder.state === 'recording') recorder.stop();
 }
 voiceBtn.addEventListener('pointerdown', startRec);
 voiceBtn.addEventListener('pointerup', stopRec);
+voiceBtn.addEventListener('pointercancel', stopRec);
 voiceBtn.addEventListener('pointerleave', stopRec);
+voiceBtn.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------- 重新整理後重連 ----------
 (async () => {
