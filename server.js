@@ -557,6 +557,58 @@ announce(room, '時間到！遊戲結束，存活逃跑者各 +300 分，依總�
 }
 broadcast(room);
 }
+
+// Rematch in the same room (user report 2026-12-17): after a game ends the
+// invite code was nowhere on the end screen, and there was no way back to
+// the lobby, so friends had to create/join a brand-new room. The host can
+// reset the ended room to the lobby instead: same code, same players and
+// tokens (nobody rejoins), but roles/scores/missions and all per-game
+// timers are cleared. Previous hunter/runner channel messages are dropped
+// so last game's team chat cannot leak to whoever draws that role next;
+// all-channel messages (including check-in photos) are kept.
+function resetRoomToLobby(room) {
+const t = now();
+room.status = 'lobby';
+room.startedAt = null;
+room.hideEndsAt = null;
+room.huntStarted = false;
+room.endsAt = null;
+room.endedAt = null;
+room.wipeout = false;
+room.intuitionTimerStartedAt = null;
+room.intuitionSnapshot = null;
+room._radarCache = {};
+room.messages = room.messages.filter(m => m.channel === 'all');
+for (const p of room.players.values()) {
+p.role = null;
+p.missionId = null; p.missionDeadline = null; p.lastMissionId = null;
+p.exposedUntil = null; p.exposedTo = null;
+p.hunterSnapshot = null;
+p.hunterSince = null; p.runnerSince = null;
+p.offlineAtEnd = false;
+p.survivalOnlineMs = 0; p.survivalCreditedIntervals = 0;
+p.survivalLastAccountedAt = null;
+p.scores = { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0,
+survivorBonus: 0, penalty: 0 };
+p.outSince = null; p.outLevel = 0; p.outNextDeductAt = null;
+p.missionsDone = 0; p.infections = 0;
+if (p.clients.size) {
+// Still connected over SSE: they are here for the rematch.
+p.lastActivityAt = t;
+p.offline = false;
+} else {
+// Disconnected players stay in the room for the rematch, shown offline,
+// with a fresh auto-kick grace window instead of being removed on the
+// next tick because the ended screen sat idle past the kick threshold.
+const staleMs = Math.min(room.config.offlineMs + 1,
+Math.max(0, room.config.offlineKickMs - 1000));
+p.lastActivityAt = t - staleMs;
+p.offline = isOffline(room, p, t);
+}
+}
+announce(room, `房主已回到大廳，同一房間再來一局！邀請碼 ${room.code}，原玩家不用重新加入。`);
+}
+
 function startGame(room) {
 const players = [...room.players.values()];
 const total = players.length;
@@ -572,6 +624,17 @@ room.intuitionSnapshot = null;
 room.intuitionTimerStartedAt = room.huntStarted ? t : null;
 room.endsAt = t + room.durationMin * 60 * 1000;
 shuffled.forEach((p, i) => {
+// Defensive per-game reset (resetRoomToLobby already cleared these, but a
+// fresh start must never inherit stale scores/missions from a prior game).
+p.missionId = null; p.missionDeadline = null; p.lastMissionId = null;
+p.exposedUntil = null; p.exposedTo = null; p.hunterSnapshot = null;
+p.hunterSince = null; p.runnerSince = null; p.offlineAtEnd = false;
+p.survivalOnlineMs = 0; p.survivalCreditedIntervals = 0;
+p.survivalLastAccountedAt = null;
+p.scores = { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0,
+survivorBonus: 0, penalty: 0 };
+p.outSince = null; p.outLevel = 0; p.outNextDeductAt = null;
+p.missionsDone = 0; p.infections = 0;
 if (i < hunterCount) {
 p.role = 'hunter'; p.hunterSince = room.huntStarted ? t : null;
 } else {
@@ -787,7 +850,7 @@ state: stateFor(room, host)});
 // Room-scoped routes: /api/rooms/:code/...
 if (parts[0] === 'api' && parts[1] === 'rooms' && parts[2]) {
 const room = rooms.get(parts[2].toUpperCase());
-if (!room) return json(res, 404, { error: '找不到房間，請確認邀請碼'});
+if (!room) return json(res, 404, { error: '找不到房間，請確認邀請碼', code: 'ROOM_NOT_FOUND' });
 const sub = parts[3];
 
 if (req.method === 'POST' && sub === 'join') {
@@ -810,14 +873,14 @@ state: stateFor(room, player)});
 
 if (req.method === 'GET' && sub === 'state') {
 const player = authPlayer(room, url.searchParams.get('token'));
-if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+if (!player) return json(res, 401, { error: '無效的玩家憑證', code: 'INVALID_SESSION' });
 touchPlayer(room, player);
 return json(res, 200, { state: stateFor(room, player)});
 }
 
 if (req.method === 'GET' && sub === 'events') {
 const player = authPlayer(room, url.searchParams.get('token'));
-if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+if (!player) return json(res, 401, { error: '無效的玩家憑證', code: 'INVALID_SESSION' });
 res.writeHead(200, {
 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',
 Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
@@ -842,7 +905,7 @@ return;
 if (req.method === 'POST' && sub === 'start') {
 const body = await readBody(req);
 const player = authPlayer(room, body.token);
-if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+if (!player) return json(res, 401, { error: '無效的玩家憑證', code: 'INVALID_SESSION' });
 if (!player.isHost) return json(res, 403, { error: '只有房主可以開始遊戲'});
 if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始'});
 if (room.players.size < 2) return json(res, 400, { error: '至少需要 2 位玩家'});
@@ -854,7 +917,7 @@ return json(res, 200, { state: stateFor(room, player)});
 if (req.method === 'POST' && sub === 'action') {
 const body = await readBody(req);
 const player = authPlayer(room, body.token);
-if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+if (!player) return json(res, 401, { error: '無效的玩家憑證', code: 'INVALID_SESSION' });
 const t = now();
 touchPlayer(room, player, t);
 
@@ -990,6 +1053,15 @@ case 'hostEnd': {
 if (!player.isHost) return json(res, 403, { error: '只有房主可以提前結束遊戲' });
 if (room.status !== 'playing') return json(res, 409, { error: '遊戲尚未開始或已經結束' });
 endGame(room, false, 'host');
+return json(res, 200, { ok: true, state: stateFor(room, player) });
+}
+case 'hostReset': {
+// Back to the lobby for a rematch in the same room (same code/players).
+if (!player.isHost) return json(res, 403, { error: '只有房主可以回到大廳再來一局' });
+if (room.status !== 'ended') {
+return json(res, 409, { error: '遊戲尚未結束，不能回到大廳' });
+}
+resetRoomToLobby(room);
 return json(res, 200, { ok: true, state: stateFor(room, player) });
 }
 case 'hostKick': {
