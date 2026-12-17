@@ -90,7 +90,7 @@
         <option value="90">一局 90 分鐘</option>
       </select>
       <label class="muted"><input type="checkbox" id="fastChk" style="width:auto">
-        快速測試模式（任務 60 秒、暴露 15 秒、ping 20 秒）</label>
+        快速測試模式（任務 60 秒、暴露 15 秒）</label>
       <div style="height:8px"></div>
       <button id="createBtn" style="width:100%">建立房間</button>
     </div>
@@ -116,6 +116,7 @@
         <li>每 5 分鐘抽一個任務點（共 16 個點，依你目前位置的距離加權抽：越遠機率越低，但仍有可能抽到）。</li>
         <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。</li>
         <li>成功 +100 分，只公布你的名字和照片，不公布位置，拍完快跑！</li>
+        <li>打卡成功獎勵：你的地圖上會出現所有獵人當下位置的快照（只有你看得到，是打卡那一瞬間的位置、不會即時更新，下次打卡成功才換新）。</li>
         <li>失敗：你的即時位置暴露給獵人 60 秒。</li>
       </ul>
 
@@ -125,12 +126,6 @@
         <li>感染一人 +500 分：被抓時在逃跑者 20 公尺內的獵人平分（四捨五入到十位數）；附近沒有獵人時，由被抓的人選一位獵人拿全分。</li>
         <li>全滅獎勵：獵人當獵人的分鐘數 × 5 分（沒全滅就沒有）。</li>
         <li>被感染後，逃跑期間的分數會保留，兩邊一起算。</li>
-      </ul>
-
-      <h3>🛰 位置情報</h3>
-      <ul>
-        <li>每 3 分鐘雙方互看一次位置快照；最後 10 分鐘改每 1 分鐘。</li>
-        <li>獵人 15 分鐘沒抓到人，位置暴露給逃跑者 60 秒。</li>
       </ul>
 
       <h3>🚧 邊界</h3>
@@ -426,7 +421,7 @@ function initMap() {
 }
 function setMarker(key, lat, lng, color, label) {
   if (!map) return;
-  if (markers[key]) markers[key].setLatLng([lat, lng]);
+  if (markers[key]) { markers[key].setLatLng([lat, lng]); markers[key].setTooltipContent(label); }
   else markers[key] = L.circleMarker([lat, lng],
     { radius: 10, color, fillColor: color, fillOpacity: .85 })
     .addTo(map).bindTooltip(label, { permanent: true, direction: 'top' });
@@ -522,16 +517,21 @@ function render(s) {
       $('missionRefImg').dataset.url = '';
     }
 
-    // 即時暴露位置（紅色）+ ping 快照（橘色）
+    // 即時暴露位置（紅色）
     const seen = new Set();
     for (const p of s.liveExposed) {
       setMarker('live-' + p.id, p.lat, p.lng, '#f85149', '⚠️ ' + p.name);
       seen.add('live-' + p.id);
     }
-    if (s.snapshot) for (const p of s.snapshot.positions) {
-      setMarker('snap-' + p.id, p.lat, p.lng, '#d29922',
-        p.name + '（' + new Date(s.snapshot.at).toLocaleTimeString('zh-TW') + ' 快照）');
-      seen.add('snap-' + p.id);
+    // 打卡成功獎勵：獵人位置快照（紫色，凍結在打卡當下，不即時更新）
+    if (s.me.hunterSnapshot) {
+      const snapTime = new Date(s.me.hunterSnapshot.at)
+        .toLocaleTimeString('zh-TW', { hour12: false });
+      for (const h of s.me.hunterSnapshot.hunters) {
+        setMarker('hsnap-' + h.id, h.lat, h.lng, '#bc8cff',
+          '🧟 獵人快照 ' + h.name + ' ' + snapTime);
+        seen.add('hsnap-' + h.id);
+      }
     }
     for (const k of Object.keys(markers)) {
       if (!seen.has(k) && map) { map.removeLayer(markers[k]); delete markers[k]; }
@@ -596,7 +596,7 @@ async function doCheckin(simulate) {
   try {
     await api('/api/rooms/' + session.code + '/action',
       { token: session.token, type: 'checkin', simulate: !!simulate });
-    toast('✅ 打卡成功 +100 分，快離開這裡！');
+    toast('✅ 打卡成功 +100 分，地圖上有獵人快照，快離開這裡！');
   } catch (e) { toast(e.message); }
 }
 
@@ -683,7 +683,7 @@ $('camConfirm').onclick = async () => {
     stopCamera();
     toast('✅ 打卡成功 +100 分' +
       (data.similarity != null ? '（相似度 ' + Math.round(data.similarity * 100) + '%）' : '') +
-      '，快離開這裡！');
+      '，地圖上有獵人快照，快離開這裡！');
   } catch (e) {
     // 相似度不足等錯誤：留在相機畫面讓玩家重拍，訊息含相似度 %
     $('camInfo').textContent = '❌ ' + e.message;
