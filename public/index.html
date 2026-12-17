@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>台大校園感染躲貓貓</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e;
+          --accent:#3fb950; --danger:#f85149; --warn:#d29922; --hunter:#f85149; --runner:#3fb950; }
+  body { margin:0; font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+         background:var(--bg); color:var(--text); }
+  .wrap { max-width:640px; margin:0 auto; padding:12px; padding-bottom:90px; }
+  h1 { font-size:22px; margin:8px 0; } h2 { font-size:17px; margin:14px 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px;
+          padding:14px; margin:10px 0; }
+  input, select { width:100%; padding:14px; font-size:17px; border-radius:10px;
+    border:1px solid var(--line); background:#0d1117; color:var(--text); margin:6px 0; }
+  button { padding:14px 18px; font-size:17px; font-weight:700; border:0; border-radius:12px;
+    background:var(--accent); color:#04150a; cursor:pointer; min-height:52px; }
+  button.secondary { background:#21262d; color:var(--text); border:1px solid var(--line); }
+  button.danger { background:var(--danger); color:#fff; }
+  button:disabled { opacity:.45; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .muted { color:var(--muted); font-size:14px; }
+  .big-code { font-size:40px; letter-spacing:6px; font-weight:900; text-align:center; }
+  .player { display:flex; justify-content:space-between; padding:9px 4px;
+    border-bottom:1px solid var(--line); font-size:16px; }
+  .tag { font-size:13px; padding:2px 9px; border-radius:99px; font-weight:700; }
+  .tag.hunter { background:#3d1512; color:#ff9d97; } .tag.runner { background:#0f2d1a; color:#7ee2a0; }
+  #map { height:340px; border-radius:14px; border:1px solid var(--line); z-index:0; }
+  #mapFallback { display:none; padding:14px; }
+  .hud { display:flex; gap:8px; text-align:center; }
+  .hud .cell { flex:1; background:var(--card); border:1px solid var(--line);
+    border-radius:12px; padding:8px 2px; }
+  .hud .num { font-size:20px; font-weight:900; } .hud .lbl { font-size:12px; color:var(--muted); }
+  #exposeBanner, #oobBanner { display:none; background:#4a120e; border:1px solid var(--danger);
+    color:#ffd7d4; border-radius:12px; padding:12px; font-weight:800; text-align:center; margin:10px 0; }
+  #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:9999;
+    background:#1c2128; border:1px solid var(--warn); color:var(--text); padding:12px 18px;
+    border-radius:12px; font-weight:800; display:none; max-width:92vw; text-align:center;
+    box-shadow:0 8px 30px rgba(0,0,0,.5); }
+  .tabs { display:flex; gap:6px; margin:8px 0; }
+  .tabs button { flex:1; padding:10px 4px; font-size:15px; min-height:44px;
+    background:#21262d; color:var(--muted); border:1px solid var(--line); }
+  .tabs button.active { background:var(--accent); color:#04150a; }
+  #chatBox { height:240px; overflow-y:auto; border:1px solid var(--line);
+    border-radius:12px; padding:10px; background:#0a0e13; }
+  .msg { margin:7px 0; font-size:15px; line-height:1.45; word-break:break-word; }
+  .msg .who { font-weight:800; } .msg.system { color:var(--warn); font-weight:700; }
+  .msg audio { width:200px; height:36px; vertical-align:middle; }
+  .msg img.checkinPhoto { display:block; max-width:100%; max-height:260px;
+    border-radius:10px; margin-top:6px; }
+  #camVideo, #camPreview { width:100%; border-radius:12px; background:#000; }
+  .quick { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .quick button { padding:9px 12px; font-size:14px; min-height:40px;
+    background:#21262d; color:var(--text); border:1px solid var(--line); font-weight:600; }
+  .chatInputRow { display:flex; gap:6px; } .chatInputRow input { flex:1; margin:0; }
+  .chatInputRow button { min-height:48px; padding:10px 14px; }
+  #voiceBtn.recording { background:var(--danger); color:#fff; }
+  .debug { border:1px dashed var(--warn); }
+  .debug button { background:#2a2107; color:#f0c75e; border:1px solid var(--warn);
+    font-size:14px; min-height:44px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:7px 4px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  .hidden { display:none !important; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.75); z-index:9998;
+    display:none; align-items:center; justify-content:center; padding:16px; }
+  .modal .box { background:var(--card); border-radius:16px; padding:18px; width:100%; max-width:440px; }
+</style>
+</head>
+<body>
+<div id="toast"></div>
+<div class="wrap">
+  <h1>🧟 台大校園感染躲貓貓</h1>
+
+  <!-- 首頁 -->
+  <section id="viewHome">
+    <div class="card">
+      <h2>建立房間（房主）</h2>
+      <input id="hostName" placeholder="你的名字" maxlength="20">
+      <select id="durationSel">
+        <option value="60">一局 60 分鐘</option>
+        <option value="90">一局 90 分鐘</option>
+      </select>
+      <label class="muted"><input type="checkbox" id="fastChk" style="width:auto">
+        快速測試模式（任務 60 秒、暴露 15 秒、ping 20 秒）</label>
+      <div style="height:8px"></div>
+      <button id="createBtn" style="width:100%">建立房間</button>
+    </div>
+    <div class="card">
+      <h2>加入房間</h2>
+      <input id="joinName" placeholder="你的名字" maxlength="20">
+      <input id="joinCode" placeholder="6 碼邀請碼" maxlength="6"
+             style="text-transform:uppercase; letter-spacing:4px; font-size:22px; text-align:center">
+      <button id="joinBtn" class="secondary" style="width:100%">加入</button>
+    </div>
+    <p class="muted">規則：感染模式、10 個任務點隨機抽、10 分鐘限時打卡；
+      任務失敗即時行蹤暴露 60 秒；打卡需到點後用遊戲內相機拍照，公布只有名字與照片（不公布地點），感染全體公布。不可離開校園範圍（地圖紅色虛線邊界），連續在界外 20 秒判定出界，之後每 10 秒遞增扣分（10、20、40、80、160，之後每次 200），返回界內才停止。
+      玩的時候請保持螢幕亮著、開啟定位，建議帶行動電源。</p>
+  </section>
+
+  <!-- 大廳 -->
+  <section id="viewLobby" class="hidden">
+    <div class="card">
+      <div class="muted" style="text-align:center">邀請碼（分享給朋友）</div>
+      <div class="big-code" id="roomCode"></div>
+      <div class="muted" style="text-align:center" id="lobbyInfo"></div>
+    </div>
+    <div class="card"><h2>玩家</h2><div id="lobbyPlayers"></div></div>
+    <button id="startBtn" style="width:100%" class="hidden">開始遊戲</button>
+    <p class="muted" id="waitHost">等待房主開始遊戲…</p>
+  </section>
+
+  <!-- 遊戲 -->
+  <section id="viewGame" class="hidden">
+    <div class="hud">
+      <div class="cell"><div class="num" id="hudRole">-</div><div class="lbl">我的角色</div></div>
+      <div class="cell"><div class="num" id="hudScore">0</div><div class="lbl">我的分數</div></div>
+      <div class="cell"><div class="num" id="hudAlive">-</div><div class="lbl">存活逃跑者</div></div>
+      <div class="cell"><div class="num" id="hudTime">--:--</div><div class="lbl">剩餘時間</div></div>
+    </div>
+    <div id="exposeBanner"></div>
+    <div id="oobBanner"></div>
+    <div class="card" id="missionCard">
+      <div class="muted">目前任務（10 分鐘內到達打卡）</div>
+      <div style="font-size:24px;font-weight:900" id="missionName">-</div>
+      <div class="muted" id="missionInfo"></div>
+      <div style="height:8px"></div>
+      <button id="checkinBtn" style="width:100%">📸 到達，拍照打卡</button>
+    </div>
+    <div id="map"></div>
+    <div id="mapFallback" class="card muted">
+      地圖載入失敗（CDN 被擋）。任務點清單見下方，仍可用打卡按鈕與聊天室進行遊戲。
+      <div id="fallbackList"></div>
+    </div>
+    <p class="muted" id="gpsInfo">定位中…</p>
+    <div class="card debug">
+      <div class="muted">🛠 測試用（桌機無 GPS 時）：點地圖設定模擬位置</div>
+      <div class="row" style="margin-top:8px">
+        <button id="simPosBtn">模擬位置＝任務點</button>
+        <button id="simCheckinBtn">模擬打卡（跳過距離）</button>
+      </div>
+    </div>
+    <button id="infectBtn" class="danger" style="width:100%">🧟 我被感染了</button>
+    <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
+  </section>
+
+  <!-- 結算 -->
+  <section id="viewEnd" class="hidden">
+    <div class="card">
+      <h2 id="endTitle">遊戲結束</h2>
+      <div style="overflow-x:auto"><table id="rankTable"></table></div>
+    </div>
+    <button class="secondary" style="width:100%" onclick="leaveRoom()">離開房間，回首頁</button>
+  </section>
+
+  <!-- 聊天室 -->
+  <section id="chatSection" class="hidden">
+    <div class="card">
+      <h2>聊天室</h2>
+      <div class="tabs">
+        <button data-ch="all" class="active">全體</button>
+        <button data-ch="hunter">獵人</button>
+        <button data-ch="runner">逃跑者</button>
+      </div>
+      <div id="chatBox"></div>
+      <div class="quick" id="quickPhrases"></div>
+      <div class="chatInputRow">
+        <button id="voiceBtn" class="secondary" title="按住錄音">🎙</button>
+        <input id="chatInput" placeholder="輸入訊息…" maxlength="500">
+        <button id="sendBtn">送出</button>
+      </div>
+      <p class="muted">語音訊息：按住 🎙 錄音、放開送出（最長 15 秒）。</p>
+    </div>
+  </section>
+</div>
+
+<!-- 拍照打卡 -->
+<div class="modal" id="camModal">
+  <div class="box">
+    <h2>📸 拍照打卡</h2>
+    <p class="muted">朝任務地標拍一張。打卡照片會公布給所有人（不公布地點名稱），獵人會從照片背景猜你在哪，拍完快跑！</p>
+    <video id="camVideo" autoplay playsinline muted></video>
+    <img id="camPreview" class="hidden" alt="打卡照片預覽">
+    <p class="muted" id="camInfo"></p>
+    <div class="row">
+      <button class="secondary" id="camCancel">取消</button>
+      <button id="camShoot">拍照</button>
+    </div>
+    <div class="row hidden" id="camConfirmRow" style="margin-top:8px">
+      <button class="secondary" id="camRetake">重拍</button>
+      <button id="camConfirm">送出打卡</button>
+    </div>
+  </div>
+</div>
+
+<!-- 感染確認 -->
+<div class="modal" id="infectModal">
+  <div class="box">
+    <h2>確認被感染？</h2>
+    <p class="muted">你將變成獵人，離開逃跑者頻道、加入獵人頻道。逃跑期間的分數會保留。</p>
+    <label class="muted">是誰抓到你的？（給他 +200 分，可不選）</label>
+    <select id="catcherSel"><option value="">不指定</option></select>
+    <div class="row">
+      <button class="secondary" id="infectCancel">取消</button>
+      <button class="danger" id="infectConfirm">確認感染</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="dhash.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let session = JSON.parse(localStorage.getItem('ntuHideSeek') || 'null'); // {code, token}
+let state = null, es = null, myPos = null, simPos = null;
+let map = null, markers = {}, missionMarker = null, myMarker = null;
+let currentChannel = 'all', lastSystemMsgId = null, wakeLock = null;
+let lastPosSent = 0;
+
+const QUICK = {
+  all: ['就這？', '抓不到啦', '下一個就是你', '我還活著！'],
+  hunter: ['我堵醉月湖', '往椰林大道包抄', '看到人了！', '我去總圖那邊'],
+  runner: ['獵人在我附近！', '我往總圖跑', '需要支援', '安全'],
+};
+
+function toast(text) {
+  const el = $('toast'); el.textContent = text; el.style.display = 'block';
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = 'none', 4500);
+}
+async function api(path, body) {
+  const r = await fetch(path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+function saveSession() { localStorage.setItem('ntuHideSeek', JSON.stringify(session)); }
+function leaveRoom() {
+  localStorage.removeItem('ntuHideSeek'); session = null; state = null;
+  if (es) es.close(); location.reload();
+}
+function fmtTime(ms) {
+  if (ms < 0) ms = 0;
+  const s = Math.floor(ms / 1000);
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function distM(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+// ---------- 房間 ----------
+$('createBtn').onclick = async () => {
+  try {
+    const name = $('hostName').value.trim() || '房主';
+    const data = await api('/api/rooms', { name,
+      durationMin: Number($('durationSel').value), fast: $('fastChk').checked });
+    session = { code: data.code, token: data.token }; saveSession();
+    enterRoom(data.state);
+  } catch (e) { toast(e.message); }
+};
+$('joinBtn').onclick = async () => {
+  try {
+    const code = $('joinCode').value.trim().toUpperCase();
+    const name = $('joinName').value.trim();
+    if (!code || !name) return toast('請輸入名字和邀請碼');
+    const data = await api('/api/rooms/' + code + '/join', { name });
+    session = { code: data.code, token: data.token }; saveSession();
+    enterRoom(data.state);
+  } catch (e) { toast(e.message); }
+};
+$('startBtn').onclick = async () => {
+  try { await api('/api/rooms/' + session.code + '/start', { token: session.token }); }
+  catch (e) { toast(e.message); }
+};
+
+function enterRoom(initialState) {
+  if (initialState) render(initialState);
+  connectSSE();
+  startGeolocation();
+  requestWakeLock();
+}
+function connectSSE() {
+  if (es) es.close();
+  es = new EventSource('/api/rooms/' + session.code + '/events?token=' +
+    encodeURIComponent(session.token));
+  es.addEventListener('state', e => render(JSON.parse(e.data)));
+  es.onerror = () => { /* EventSource 會自動重連 */ };
+}
+
+// ---------- 定位 / 螢幕常亮 ----------
+function startGeolocation() {
+  if (!navigator.geolocation) {
+    $('gpsInfo').textContent = '此瀏覽器不支援定位，請用下方測試按鈕模擬位置。';
+    return;
+  }
+  navigator.geolocation.watchPosition(
+    pos => {
+      myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      $('gpsInfo').textContent = 'GPS 定位中（誤差約 ' +
+        Math.round(pos.coords.accuracy) + ' 公尺）';
+      sendPosition(myPos);
+      updateMyMarker();
+    },
+    err => {
+      $('gpsInfo').textContent = '定位被拒絕或失敗（' + err.message +
+        '）。請允許定位權限，或用下方測試按鈕模擬位置。';
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 });
+}
+async function sendPosition(pos) {
+  if (!session) return;
+  const exposed = state && state.me.exposedUntil;
+  const throttle = exposed ? 2000 : 5000;
+  if (Date.now() - lastPosSent < throttle) return;
+  lastPosSent = Date.now();
+  try { await api('/api/rooms/' + session.code + '/action',
+    { token: session.token, type: 'position', lat: pos.lat, lng: pos.lng }); } catch (_) {}
+}
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && session) requestWakeLock();
+});
+
+// ---------- 地圖 ----------
+function initMap() {
+  if (map) return;
+  if (typeof L === 'undefined') {
+    $('map').style.display = 'none';
+    $('mapFallback').style.display = 'block';
+    if (state) $('fallbackList').innerHTML = state.checkpoints
+      .map(c => '<div>📍 ' + c.name + '</div>').join('');
+    return;
+  }
+  map = L.map('map').setView([25.0173, 121.5400], 15);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
+  map.on('click', e => {
+    simPos = { lat: e.latlng.lat, lng: e.latlng.lng };
+    myPos = simPos;
+    $('gpsInfo').textContent = '🛠 模擬位置已設定（點地圖）';
+    lastPosSent = 0; sendPosition(simPos); updateMyMarker();
+  });
+  if (state) for (const c of state.checkpoints) {
+    L.circleMarker([c.lat, c.lng], { radius: 5, color: '#8b949e' })
+      .addTo(map).bindTooltip(c.name);
+  }
+  if (state && state.boundary) {
+    L.polygon(state.boundary.map(b => [b.lat, b.lng]),
+      { color: '#f85149', weight: 2, dashArray: '6 6', fillOpacity: 0.04 })
+      .addTo(map).bindTooltip('遊戲範圍邊界');
+  }
+}
+function setMarker(key, lat, lng, color, label) {
+  if (!map) return;
+  if (markers[key]) markers[key].setLatLng([lat, lng]);
+  else markers[key] = L.circleMarker([lat, lng],
+    { radius: 10, color, fillColor: color, fillOpacity: .85 })
+    .addTo(map).bindTooltip(label, { permanent: true, direction: 'top' });
+}
+function updateMyMarker() {
+  if (!map || !myPos) return;
+  if (myMarker) myMarker.setLatLng([myPos.lat, myPos.lng]);
+  else myMarker = L.circleMarker([myPos.lat, myPos.lng],
+    { radius: 9, color: '#58a6ff', fillColor: '#58a6ff', fillOpacity: .9 })
+    .addTo(map).bindTooltip('我', { permanent: true, direction: 'top' });
+}
+
+// ---------- 渲染 ----------
+function roleTag(role) {
+  if (role === 'hunter') return '<span class="tag hunter">獵人</span>';
+  if (role === 'runner') return '<span class="tag runner">逃跑者</span>';
+  return '';
+}
+function playerRows(players) {
+  return players.map(p =>
+    '<div class="player"><span>' + escapeHtml(p.name) +
+    (p.isHost ? ' 👑' : '') + ' ' + roleTag(p.role) +
+    (p.exposed ? ' ⚠️暴露中' : '') + (p.outOfBounds ? ' 🚧界外' : '') + '</span><b>' + p.score + ' 分</b></div>').join('');
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function render(s) {
+  state = s; render._at = Date.now();
+  tickHud._offset = s.serverNow - render._at;
+  $('viewHome').classList.add('hidden');
+  $('chatSection').classList.remove('hidden');
+  $('viewLobby').classList.toggle('hidden', s.status !== 'lobby');
+  $('viewGame').classList.toggle('hidden', s.status !== 'playing');
+  $('viewEnd').classList.toggle('hidden', s.status !== 'ended');
+
+  // 系統公布 -> toast
+  const sysMsgs = s.messages.filter(m => m.type === 'system');
+  const lastSys = sysMsgs[sysMsgs.length - 1];
+  if (lastSys && lastSys.id !== lastSystemMsgId) {
+    if (lastSystemMsgId !== null) toast('📢 ' + lastSys.text);
+    lastSystemMsgId = lastSys.id;
+  }
+
+  if (s.status === 'lobby') {
+    $('roomCode').textContent = s.code;
+    $('lobbyInfo').textContent = '一局 ' + s.durationMin + ' 分鐘' +
+      (s.fast ? '・快速測試模式' : '') + '・目前 ' + s.players.length + ' 人';
+    $('lobbyPlayers').innerHTML = playerRows(s.players);
+    $('startBtn').classList.toggle('hidden', !s.me.isHost);
+    $('waitHost').classList.toggle('hidden', s.me.isHost);
+  }
+
+  if (s.status === 'playing') {
+    initMap();
+    $('hudRole').textContent = s.me.role === 'hunter' ? '🧟 獵人' : '🏃 逃跑者';
+    $('hudScore').textContent = s.me.score;
+    $('hudAlive').textContent = s.aliveRunners;
+    $('gamePlayers').innerHTML = playerRows(s.players);
+    $('infectBtn').classList.toggle('hidden', s.me.role !== 'runner');
+    $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
+
+    if (s.me.mission) {
+      $('missionName').textContent = '📍 ' + s.me.mission.name;
+      if (map) {
+        if (missionMarker) missionMarker.setLatLng([s.me.mission.lat, s.me.mission.lng]);
+        else missionMarker = L.marker([s.me.mission.lat, s.me.mission.lng]).addTo(map);
+        missionMarker.bindTooltip('任務：' + s.me.mission.name,
+          { permanent: true, direction: 'top' });
+      }
+    } else if (s.me.role === 'runner') {
+      $('missionName').textContent = '⚠️ 行蹤暴露中，撐過去！';
+    }
+
+    // 即時暴露位置（紅色）+ ping 快照（橘色）
+    const seen = new Set();
+    for (const p of s.liveExposed) {
+      setMarker('live-' + p.id, p.lat, p.lng, '#f85149', '⚠️ ' + p.name);
+      seen.add('live-' + p.id);
+    }
+    if (s.snapshot) for (const p of s.snapshot.positions) {
+      setMarker('snap-' + p.id, p.lat, p.lng, '#d29922',
+        p.name + '（' + new Date(s.snapshot.at).toLocaleTimeString('zh-TW') + ' 快照）');
+      seen.add('snap-' + p.id);
+    }
+    for (const k of Object.keys(markers)) {
+      if (!seen.has(k) && map) { map.removeLayer(markers[k]); delete markers[k]; }
+    }
+    updateMyMarker();
+    tickHud();
+  }
+
+  if (s.status === 'ended') {
+    $('endTitle').textContent = s.wipeout ? '🧟 獵人全滅獲勝！' : '⏰ 時間到，遊戲結束';
+    const head = '<tr><th>玩家</th><th>任務</th><th>存活</th><th>感染</th><th>全滅獎勵</th><th>出界扣分</th><th>總分</th></tr>';
+    $('rankTable').innerHTML = head + (s.ranking || []).map((p, i) =>
+      '<tr><td>' + (i + 1) + '. ' + escapeHtml(p.name) + ' ' + roleTag(p.role) + '</td>' +
+      '<td>' + p.scores.mission + '</td><td>' + p.scores.survival + '</td>' +
+      '<td>' + p.scores.infection + '</td><td>' + p.scores.wipeoutBonus + '</td>' +
+      '<td>-' + (p.scores.penalty || 0) + '</td>' +
+      '<td><b>' + p.score + '</b></td></tr>').join('');
+  }
+  renderChat(s);
+  updateChannelTabs(s);
+}
+
+function tickHud() {
+  if (!state || state.status !== 'playing') return;
+  const offset = state.serverNow - Date.now(); // 粗略校正（render 時更新）
+  const nowMs = Date.now() + (tickHud._offset || 0);
+  $('hudTime').textContent = fmtTime(state.endsAt - nowMs);
+  const banner = $('exposeBanner');
+  if (state.me.exposedUntil && state.me.exposedUntil > nowMs) {
+    banner.style.display = 'block';
+    banner.textContent = '⚠️ 你的行蹤已暴露！剩 ' +
+      Math.ceil((state.me.exposedUntil - nowMs) / 1000) + ' 秒，快跑！';
+  } else banner.style.display = 'none';
+  const oob = $('oobBanner');
+  if (state.me.outNextDeductAt) {
+    oob.style.display = 'block';
+    oob.textContent = '🚧 你在界外，正在扣分！下一次扣 ' +
+      state.me.outNextPenalty + ' 分（剩 ' +
+      Math.max(0, Math.ceil((state.me.outNextDeductAt - nowMs) / 1000)) +
+      ' 秒），快返回界內！';
+  } else if (state.me.outDeadline && state.me.outDeadline > nowMs) {
+    oob.style.display = 'block';
+    oob.textContent = '🚧 你已離開遊戲範圍，' +
+      Math.ceil((state.me.outDeadline - nowMs) / 1000) +
+      ' 秒內返回，否則判定出界開始扣分（每 10 秒遞增）！';
+  } else oob.style.display = 'none';
+  if (state.me.mission) {
+    const remain = state.me.mission.deadline - nowMs;
+    let info = '任務剩餘 ' + fmtTime(remain);
+    if (myPos) info += '・距離約 ' + Math.round(distM(myPos, state.me.mission)) + ' 公尺';
+    $('missionInfo').textContent = info;
+  }
+}
+setInterval(() => {
+  if (state) tickHud._offset = state.serverNow - (render._at || Date.now());
+  tickHud();
+}, 500);
+
+// ---------- 遊戲動作 ----------
+async function doCheckin(simulate) {
+  // simulate = 測試按鈕，跳過距離與拍照（正式玩前應移除）
+  try {
+    await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'checkin', simulate: !!simulate });
+    toast('✅ 打卡成功 +100 分，快離開這裡！');
+  } catch (e) { toast(e.message); }
+}
+
+// ---------- 拍照打卡（遊戲內相機，不允許相簿上傳） ----------
+let camStream = null, capturedPhoto = null, capturedHash = null;
+function stopCamera() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  $('camModal').style.display = 'none';
+}
+function dhashFromSource(source, w, h) {
+  const c = document.createElement('canvas'); c.width = 9; c.height = 8;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(source, 0, 0, w, h, 0, 0, 9, 8);
+  const data = ctx.getImageData(0, 0, 9, 8).data;
+  const gray = [];
+  for (let i = 0; i < 72; i++) {
+    gray.push(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]);
+  }
+  return DHash.grayscaleToDHash(gray);
+}
+async function referenceSimilarity(missionId, photoHash) {
+  // 有參考照片才比對；沒有就回傳 null（伺服器直接接受照片）
+  try {
+    const r = await fetch('/api/references/' + missionId);
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    const img = await createImageBitmap(blob);
+    const refHash = dhashFromSource(img, img.width, img.height);
+    return DHash.similarity(photoHash, refHash);
+  } catch (_) { return null; }
+}
+$('checkinBtn').onclick = async () => {
+  if (!state || !state.me.mission) return toast('目前沒有任務');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return toast('此瀏覽器不支援相機（需要 HTTPS）');
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia(
+      { video: { facingMode: 'environment' }, audio: false });
+  } catch (_) { return toast('相機權限被拒絕，無法拍照打卡'); }
+  capturedPhoto = null;
+  $('camVideo').srcObject = camStream;
+  $('camVideo').classList.remove('hidden');
+  $('camPreview').classList.add('hidden');
+  $('camConfirmRow').classList.add('hidden');
+  $('camShoot').classList.remove('hidden');
+  $('camInfo').textContent = '';
+  $('camModal').style.display = 'flex';
+};
+$('camCancel').onclick = stopCamera;
+$('camShoot').onclick = () => {
+  const video = $('camVideo');
+  const scale = Math.min(1, 800 / Math.max(video.videoWidth, video.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(video.videoWidth * scale);
+  c.height = Math.round(video.videoHeight * scale);
+  c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+  capturedPhoto = c.toDataURL('image/jpeg', 0.8).split(',')[1];
+  capturedHash = dhashFromSource(c, c.width, c.height);
+  $('camPreview').src = 'data:image/jpeg;base64,' + capturedPhoto;
+  $('camVideo').classList.add('hidden');
+  $('camPreview').classList.remove('hidden');
+  $('camShoot').classList.add('hidden');
+  $('camConfirmRow').classList.remove('hidden');
+};
+$('camRetake').onclick = () => {
+  capturedPhoto = null;
+  $('camVideo').classList.remove('hidden');
+  $('camPreview').classList.add('hidden');
+  $('camShoot').classList.remove('hidden');
+  $('camConfirmRow').classList.add('hidden');
+  $('camInfo').textContent = '';
+};
+$('camConfirm').onclick = async () => {
+  if (!capturedPhoto || !state.me.mission) return;
+  $('camConfirm').disabled = true;
+  try {
+    const similarity = await referenceSimilarity(state.me.mission.id, capturedHash);
+    const data = await api('/api/rooms/' + session.code + '/action', {
+      token: session.token, type: 'checkin',
+      photo: capturedPhoto, photoHash: capturedHash,
+      similarity: similarity === null ? undefined : similarity,
+    });
+    stopCamera();
+    toast('✅ 打卡成功 +100 分' +
+      (data.similarity != null ? '（相似度 ' + Math.round(data.similarity * 100) + '%）' : '') +
+      '，快離開這裡！');
+  } catch (e) {
+    // 相似度不足等錯誤：留在相機畫面讓玩家重拍，訊息含相似度 %
+    $('camInfo').textContent = '❌ ' + e.message;
+    toast(e.message);
+  } finally { $('camConfirm').disabled = false; }
+};
+$('simCheckinBtn').onclick = () => doCheckin(true);
+$('simPosBtn').onclick = () => {
+  if (state && state.me.mission) {
+    simPos = { lat: state.me.mission.lat, lng: state.me.mission.lng };
+    myPos = simPos; lastPosSent = 0; sendPosition(simPos); updateMyMarker();
+    toast('🛠 模擬位置已設到任務點');
+  } else toast('目前沒有任務');
+};
+$('infectBtn').onclick = () => {
+  const sel = $('catcherSel');
+  sel.innerHTML = '<option value="">不指定</option>' +
+    state.players.filter(p => p.role === 'hunter')
+      .map(p => '<option value="' + p.id + '">' + escapeHtml(p.name) + '</option>').join('');
+  $('infectModal').style.display = 'flex';
+};
+$('infectCancel').onclick = () => $('infectModal').style.display = 'none';
+$('infectConfirm').onclick = async () => {
+  try {
+    await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'infect', catcherId: $('catcherSel').value || undefined });
+    $('infectModal').style.display = 'none';
+    toast('🧟 你已變成獵人，去抓其他人！');
+  } catch (e) { toast(e.message); }
+};
+
+// ---------- 聊天 ----------
+function updateChannelTabs(s) {
+  document.querySelectorAll('.tabs button').forEach(btn => {
+    const ch = btn.dataset.ch;
+    const allowed = ch === 'all' || s.status === 'ended' || s.me.role === ch;
+    btn.disabled = !allowed;
+    btn.classList.toggle('active', ch === currentChannel);
+  });
+  if ((currentChannel === 'hunter' && s.me.role !== 'hunter' && s.status === 'playing') ||
+      (currentChannel === 'runner' && s.me.role !== 'runner' && s.status === 'playing')) {
+    currentChannel = 'all';
+  }
+  $('quickPhrases').innerHTML = QUICK[currentChannel]
+    .map(q => '<button data-q="' + escapeHtml(q) + '">' + escapeHtml(q) + '</button>').join('');
+  document.querySelectorAll('#quickPhrases button').forEach(b =>
+    b.onclick = () => sendChat(b.dataset.q));
+}
+document.querySelectorAll('.tabs button').forEach(btn => {
+  btn.onclick = () => { currentChannel = btn.dataset.ch; if (state) render(state); };
+});
+function renderChat(s) {
+  const box = $('chatBox');
+  const msgs = s.messages.filter(m => m.channel === currentChannel);
+  box.innerHTML = msgs.map(m => {
+    if (m.type === 'system') {
+      let html = '<div class="msg system">📢 ' + escapeHtml(m.text);
+      if (m.photo) html += '<img class="checkinPhoto" alt="打卡照片" src="data:' +
+        escapeHtml(m.photoMime || 'image/jpeg') + ';base64,' + m.photo + '">';
+      return html + '</div>';
+    }
+    const who = '<span class="who">' + escapeHtml(m.fromName) + '</span> ' + roleTag(m.role);
+    if (m.type === 'voice')
+      return '<div class="msg">' + who + '<br><audio controls src="data:' +
+        escapeHtml(m.mime || 'audio/webm') + ';base64,' + m.audio + '"></audio></div>';
+    return '<div class="msg">' + who + '：' + escapeHtml(m.text) + '</div>';
+  }).join('') || '<div class="muted">尚無訊息</div>';
+  box.scrollTop = box.scrollHeight;
+}
+async function sendChat(text) {
+  if (!text.trim()) return;
+  try {
+    await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'chat', channel: currentChannel, text });
+  } catch (e) { toast(e.message); }
+}
+$('sendBtn').onclick = () => { sendChat($('chatInput').value); $('chatInput').value = ''; };
+$('chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('sendBtn').click(); });
+
+// 語音訊息：按住錄音、放開送出（最長 15 秒）
+let recorder = null, recChunks = [], recStart = 0, recTimer = null;
+const voiceBtn = $('voiceBtn');
+async function startRec(e) {
+  e.preventDefault();
+  if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
+    return toast('此瀏覽器不支援錄音');
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream);
+    recChunks = []; recStart = Date.now();
+    recorder.ondataavailable = ev => recChunks.push(ev.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      voiceBtn.classList.remove('recording'); voiceBtn.textContent = '🎙';
+      const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' });
+      if (blob.size < 500) return;
+      const base64 = await new Promise(resolve => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1]);
+        r.readAsDataURL(blob);
+      });
+      try {
+        await api('/api/rooms/' + session.code + '/action', {
+          token: session.token, type: 'chat', channel: currentChannel, kind: 'voice',
+          audio: base64, mime: blob.type,
+          durationSec: Math.round((Date.now() - recStart) / 1000),
+        });
+      } catch (err) { toast(err.message); }
+    };
+    recorder.start();
+    voiceBtn.classList.add('recording'); voiceBtn.textContent = '🔴';
+    recTimer = setTimeout(stopRec, 15000);
+  } catch (_) { toast('麥克風權限被拒絕，無法錄語音訊息'); }
+}
+function stopRec() {
+  clearTimeout(recTimer);
+  if (recorder && recorder.state === 'recording') recorder.stop();
+}
+voiceBtn.addEventListener('pointerdown', startRec);
+voiceBtn.addEventListener('pointerup', stopRec);
+voiceBtn.addEventListener('pointerleave', stopRec);
+
+// ---------- 重新整理後重連 ----------
+(async () => {
+  if (!session) return;
+  try {
+    const r = await fetch('/api/rooms/' + session.code + '/state?token=' +
+      encodeURIComponent(session.token));
+    if (!r.ok) throw new Error('房間已不存在');
+    const data = await r.json();
+    enterRoom(data.state);
+  } catch (_) {
+    localStorage.removeItem('ntuHideSeek'); session = null;
+  }
+})();
+</script>
+</body>
+</html>
