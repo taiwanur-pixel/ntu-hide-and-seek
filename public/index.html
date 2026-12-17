@@ -8,9 +8,16 @@
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e;
-          --accent:#3fb950; --danger:#f85149; --warn:#d29922; --hunter:#f85149; --runner:#3fb950; }
+          --accent:#58a6ff; --accent-text:#04101f; --danger:#f85149; --warn:#d29922;
+          --hunter:#f85149; --runner:#3fb950; }
+  /* 角色主題：獵人紅、逃跑者綠；大廳中性。被感染時 body[data-role]
+     立刻切換，整個介面跟著變紅。 */
+  body[data-role="hunter"] { --bg:#1a0c0e; --card:#2a1215; --line:#5c2320;
+          --accent:#f85149; --accent-text:#fff; }
+  body[data-role="runner"] { --bg:#08170e; --card:#0f2417; --line:#1f4d2e;
+          --accent:#3fb950; --accent-text:#04150a; }
   body { margin:0; font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
-         background:var(--bg); color:var(--text); }
+         background:var(--bg); color:var(--text); transition:background .4s; }
   .wrap { max-width:640px; margin:0 auto; padding:12px; padding-bottom:90px; }
   h1 { font-size:22px; margin:8px 0; } h2 { font-size:17px; margin:14px 0 8px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px;
@@ -18,7 +25,7 @@
   input, select { width:100%; padding:14px; font-size:17px; border-radius:10px;
     border:1px solid var(--line); background:#0d1117; color:var(--text); margin:6px 0; }
   button { padding:14px 18px; font-size:17px; font-weight:700; border:0; border-radius:12px;
-    background:var(--accent); color:#04150a; cursor:pointer; min-height:52px; }
+    background:var(--accent); color:var(--accent-text); cursor:pointer; min-height:52px; }
   button.secondary { background:#21262d; color:var(--text); border:1px solid var(--line); }
   button.danger { background:var(--danger); color:#fff; }
   button:disabled { opacity:.45; }
@@ -33,6 +40,16 @@
   .locate-control a { width:44px; height:44px; line-height:44px; font-size:22px;
     text-align:center; text-decoration:none; display:block; background:#fff;
     border-radius:8px; box-shadow:0 1px 5px rgba(0,0,0,.45); cursor:pointer; }
+  .locate-control a + a { margin-top:6px; }
+  .locate-control a.active { background:#58a6ff; }
+  .myLoc { position:relative; width:36px; height:36px; pointer-events:none; }
+  .myLoc .myArrow { position:absolute; left:50%; top:0; width:0; height:0;
+    margin-left:-8px; border-left:8px solid transparent;
+    border-right:8px solid transparent; border-bottom:15px solid #58a6ff;
+    transform-origin:8px 18px; opacity:0; filter:drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .myLoc .myDot { position:absolute; left:50%; top:50%; width:16px; height:16px;
+    margin:-8px 0 0 -8px; border-radius:50%; background:#58a6ff;
+    border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.55); }
   #mapFallback { display:none; padding:14px; }
   .hud { display:flex; gap:8px; text-align:center; }
   .hud .cell { flex:1; background:var(--card); border:1px solid var(--line);
@@ -50,7 +67,7 @@
   .tabs { display:flex; gap:6px; margin:8px 0; }
   .tabs button { flex:1; padding:10px 4px; font-size:15px; min-height:44px;
     background:#21262d; color:var(--muted); border:1px solid var(--line); }
-  .tabs button.active { background:var(--accent); color:#04150a; }
+  .tabs button.active { background:var(--accent); color:var(--accent-text); }
   #chatBox { height:240px; overflow-y:auto; border:1px solid var(--line);
     border-radius:12px; padding:10px; background:#0a0e13; }
   .msg { margin:7px 0; font-size:15px; line-height:1.45; word-break:break-word; }
@@ -79,6 +96,47 @@
   .modal { position:fixed; inset:0; background:rgba(0,0,0,.75); z-index:9998;
     display:none; align-items:center; justify-content:center; padding:16px; }
   .modal .box { background:var(--card); border-radius:16px; padding:18px; width:100%; max-width:440px; }
+  /* 獵人雷達：只顯示最近獵物距離，不給方向／位置 */
+  #radarBanner { display:none; background:#2a1215; border:1px solid var(--hunter);
+    color:#ffd7d4; border-radius:12px; padding:12px; font-weight:900; font-size:19px;
+    text-align:center; margin:10px 0; }
+  #radarBanner.close { background:#4a120e; animation:radarPulse 1s infinite; }
+  @keyframes radarPulse { 0%,100% { transform:scale(1); } 50% { transform:scale(1.02); } }
+  /* 開局抽籤翻卡：點卡或自動 3D 翻開，正面明確標示獵人／逃跑者，
+     翻開後停留約 2 秒進入躲藏期。 */
+  #drawOverlay { position:fixed; inset:0; z-index:10000; display:none;
+    align-items:center; justify-content:center; padding:20px;
+    background:rgba(5,8,12,.94); cursor:pointer; }
+  #drawOverlay.show { display:flex; }
+  .drawScene { width:min(86vw, 330px); aspect-ratio:5/7; perspective:1100px; }
+  .drawCard { position:relative; width:100%; height:100%; text-align:center;
+    transform-style:preserve-3d; transition:transform .8s ease; }
+  .drawCard.flipped { transform:rotateY(180deg); }
+  .drawFace { position:absolute; inset:0; border-radius:22px;
+    backface-visibility:hidden; -webkit-backface-visibility:hidden;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    padding:28px 22px; box-shadow:0 18px 50px rgba(0,0,0,.6); }
+  .drawBack { background:#161b22; border:2px solid #30363d; color:#e6edf3; }
+  .drawEmblem { font-size:72px; line-height:1; }
+  .drawTitle { margin-top:20px; font-size:17px; color:var(--muted);
+    font-weight:800; letter-spacing:3px; }
+  .drawName { font-size:32px; font-weight:900; margin:12px 0 6px; min-height:42px;
+    word-break:break-word; }
+  .drawHint { color:rgba(230,237,243,.8); font-size:15px; line-height:1.55; }
+  .drawTap { margin-top:22px; font-size:14px; font-weight:800; color:var(--warn); }
+  .drawFront { transform:rotateY(180deg); color:#fff; }
+  .drawFront.hunter { background:#8e1f18; border:2px solid var(--hunter); }
+  .drawFront.runner { background:#14532d; border:2px solid var(--runner); }
+  .drawIcon { font-size:92px; line-height:1; }
+  .drawYours { margin-top:20px; font-size:15px; font-weight:800;
+    letter-spacing:3px; opacity:.85; }
+  .drawRole { font-size:54px; font-weight:900; margin:6px 0 4px; letter-spacing:4px; }
+  .drawFrontName { font-size:21px; font-weight:800; margin-bottom:12px;
+    word-break:break-word; }
+  .drawFront .drawHint { max-width:250px; }
+  @media (prefers-reduced-motion: reduce) {
+    .drawCard { transition:none; }
+    #radarBanner.close { animation:none; } }
 </style>
 </head>
 <body>
@@ -116,8 +174,10 @@
       <ul>
         <li>獵人抓到逃跑者，逃跑者就變成獵人，一起抓其他人。</li>
         <li>逃跑者全部被感染，或時間到，遊戲結束，依分數排名。</li>
-        <li>初始獵人：總人數的 15%（無條件進位）；9 人以下固定 1 位。</li>
+        <li>初始獵人：總人數的 15%（無條件進位）；9 人以下固定 1 位。開局會先抽籤翻卡揭曉你自己的角色（點卡翻開，或等它自動翻）。</li>
+        <li>獵人介面是紅色、逃跑者介面是綠色；被感染的瞬間，你的介面會立刻變紅。</li>
         <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
+        <li>獵人雷達：躲藏期結束後，最近的逃跑者在 100 公尺內時，獵人畫面會顯示「最近獵物約 XX 公尺」（四捨五入到十位數），只給距離、不給方向和位置；逃跑者看不到獵人距離，躲藏期也沒有雷達。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
         <li>離線：60 秒沒有活動會在玩家清單標示「📴離線」。離線仍算存活，但離線時間不加存活分；結束時還離線的人列入排名但不算存活者（沒有存活獎勵；若剩下的逃跑者都在離線，獵人照全滅拿獎勵）。連續離線滿 10 分鐘自動移出遊戲，10 分鐘內回來分數和身份都保留。</li>
       </ul>
@@ -156,6 +216,7 @@
       <ul>
         <li>不進室內、不騎車；過馬路用走的。</li>
         <li>螢幕保持開啟、定位打開，建議帶行動電源。</li>
+        <li>地圖左下角 🎯 回到自己位置；🧭 開啟羅盤模式，地圖會跟著你面對的方向轉（朝向朝上），再按一次回到北方朝上。羅盤不可用時改用 GPS 移動方向。</li>
         <li>抓人輕觸就好，不要推擠、拉扯。</li>
       </ul>
     </details>
@@ -189,6 +250,7 @@
       <div class="cell"><div class="num" id="hudTime">--:--</div><div class="lbl">剩餘時間</div></div>
     </div>
     <div id="hideBanner"></div>
+    <div id="radarBanner"></div>
     <div id="exposeBanner"></div>
     <div id="oobBanner"></div>
     <div class="card" id="missionCard">
@@ -256,6 +318,28 @@
   </section>
 </div>
 
+<!-- 開局抽籤翻卡（只揭曉自己角色，點卡翻開） -->
+<div id="drawOverlay" role="button" aria-label="抽籤翻卡，點卡翻開">
+  <div class="drawScene">
+    <div class="drawCard" id="drawCard">
+      <div class="drawFace drawBack">
+        <div class="drawEmblem">🎲</div>
+        <div class="drawTitle">抽籤中</div>
+        <div class="drawName" id="drawName">？？？</div>
+        <div class="drawHint">誰會是獵人呢…</div>
+        <div class="drawTap">點卡翻開</div>
+      </div>
+      <div class="drawFace drawFront" id="drawFront">
+        <div class="drawIcon" id="drawIcon">🧟</div>
+        <div class="drawYours">你的角色是</div>
+        <div class="drawRole" id="drawRole">獵人</div>
+        <div class="drawFrontName" id="drawFrontName"></div>
+        <div class="drawHint" id="drawFrontHint"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 拍照打卡 -->
 <div class="modal" id="camModal">
   <div class="box">
@@ -293,7 +377,9 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.6.2/dist/leaflet-rotate.js"></script>
 <script src="dhash.js"></script>
+<script src="compass.js"></script>
 <script src="invite.js"></script>
 <script>
 'use strict';
@@ -303,6 +389,12 @@ let state = null, es = null, myPos = null, simPos = null;
 let map = null, markers = {}, missionMarker = null, myMarker = null;
 let currentChannel = 'all', lastSystemMsgId = null, wakeLock = null;
 let lastPosSent = 0, heartbeatTimer = null;
+// 羅盤 heading-up：headingMode 開啟時地圖跟著面對方向轉（朝向朝上）。
+let headingMode = false, currentHeading = null, headingSource = null;
+let compassListening = false, lastCompassAt = 0, compassFallbackTimer = null;
+let lastGpsForHeading = null, compassBtn = null;
+// 開局抽籤揭曉計時器（名字輪播 → 翻牌揭曉自己角色）
+let drawShuffleTimer = null, drawRevealTimer = null, drawCloseTimer = null;
 
 const QUICK = {
   all: ['就這？', '抓不到啦', '下一個就是你', '我還活著！'],
@@ -430,7 +522,22 @@ function startGeolocation() {
   }
   navigator.geolocation.watchPosition(
     pos => {
-      myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      const newPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      // GPS 移動方向（羅盤不可用時的 fallback）：優先用裝置回報的
+      // coords.heading，否則用前後兩點算方位角（移動至少 5 公尺才算，
+      // 避免原地 GPS 飄移亂轉）。
+      let gpsHeading = null;
+      if (Number.isFinite(pos.coords.heading) &&
+          Number.isFinite(pos.coords.speed) && pos.coords.speed > 0.5) {
+        gpsHeading = pos.coords.heading;
+      } else if (lastGpsForHeading && distM(lastGpsForHeading, newPos) >= 5) {
+        gpsHeading = Compass.gpsBearing(lastGpsForHeading, newPos);
+      }
+      if (gpsHeading !== null) {
+        lastGpsForHeading = newPos;
+        applyHeading(gpsHeading, 'gps');
+      } else if (!lastGpsForHeading) lastGpsForHeading = newPos;
+      myPos = newPos;
       $('gpsInfo').textContent = 'GPS 定位中（誤差約 ' +
         Math.round(pos.coords.accuracy) + ' 公尺）';
       sendPosition(myPos);
@@ -470,7 +577,15 @@ function initMap() {
       .map(c => '<div>📍 ' + c.name + '</div>').join('');
     return;
   }
-  map = L.map('map').setView([25.0173, 121.5400], 15);
+  // leaflet-rotate 外掛讓地圖可旋轉且點擊／拖曳座標正確；
+  // 外掛 CDN 載入失敗時退回一般北方朝上地圖（羅盤按鈕會提示）。
+  const rotateReady = typeof L !== 'undefined' &&
+    L.Map && L.Map.mergeOptions && 'rotate' in (L.Map.prototype.options || {});
+  map = L.map('map', rotateReady
+    ? { rotate: true, bearing: 0, rotateControl: false,
+        shiftKeyRotate: false, pitchDrag: false, touchRotate: false }
+    : {}).setView([25.0173, 121.5400], 15);
+  map._rotateReady = rotateReady && typeof map.setBearing === 'function';
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
   // 回到自己位置按鈕
@@ -484,14 +599,28 @@ function initMap() {
       btn.title = '回到自己位置';
       btn.setAttribute('aria-label', '回到自己位置');
       btn.textContent = '🎯';
+      compassBtn = L.DomUtil.create('a', '', div);
+      compassBtn.id = 'compassBtn';
+      compassBtn.href = '#';
+      compassBtn.title = '羅盤模式：地圖跟著朝向轉';
+      compassBtn.setAttribute('aria-label', '羅盤模式：地圖跟著朝向轉');
+      compassBtn.setAttribute('aria-pressed', 'false');
+      compassBtn.textContent = '🧭';
       L.DomEvent.disableClickPropagation(div);
       L.DomEvent.on(btn, 'click', e => { L.DomEvent.preventDefault(e); centerOnMe(); });
+      L.DomEvent.on(compassBtn, 'click', e => {
+        L.DomEvent.preventDefault(e); toggleHeadingMode();
+      });
       return div;
     }
   });
   map.addControl(new LocateControl());
   map.on('click', e => {
     simPos = { lat: e.latlng.lat, lng: e.latlng.lng };
+    if (myPos && distM(myPos, simPos) >= 5) {
+      const h = Compass.gpsBearing(myPos, simPos);
+      if (h !== null) applyHeading(h, 'gps');
+    }
     myPos = simPos;
     $('gpsInfo').textContent = '🛠 模擬位置已設定（點地圖）';
     lastPosSent = 0; sendPosition(simPos); updateMyMarker();
@@ -521,9 +650,177 @@ function centerOnMe() {
 function updateMyMarker() {
   if (!map || !myPos) return;
   if (myMarker) myMarker.setLatLng([myPos.lat, myPos.lng]);
-  else myMarker = L.circleMarker([myPos.lat, myPos.lng],
-    { radius: 9, color: '#58a6ff', fillColor: '#58a6ff', fillOpacity: .9 })
-    .addTo(map).bindTooltip('我', { permanent: true, direction: 'top' });
+  else myMarker = L.marker([myPos.lat, myPos.lng], {
+    icon: L.divIcon({ className: '', iconSize: [36, 36], iconAnchor: [18, 18],
+      html: '<div class="myLoc"><div class="myArrow"></div><div class="myDot"></div></div>' }),
+    interactive: false, keyboard: false, zIndexOffset: 1000,
+  }).addTo(map).bindTooltip('我', { permanent: true, direction: 'top' });
+  updateHeadingArrow();
+}
+function updateHeadingArrow() {
+  if (!myMarker || !myMarker.getElement) return;
+  const el = myMarker.getElement();
+  const arrow = el && el.querySelector('.myArrow');
+  if (!arrow) return;
+  if (currentHeading === null) { arrow.style.opacity = '0'; return; }
+  // 螢幕上的箭頭角度：北方朝上時指向實際朝向；heading-up 時朝向在
+  // 地圖上方，箭頭自然朝上（0 度）。
+  const screenAngle = headingMode ? 0 : currentHeading;
+  arrow.style.opacity = '1';
+  arrow.style.transform = 'rotate(' + screenAngle + 'deg)';
+}
+
+// ---------- 羅盤 heading-up ----------
+function screenAngleDeg() {
+  if (screen.orientation && Number.isFinite(screen.orientation.angle)) {
+    return screen.orientation.angle;
+  }
+  return Number.isFinite(window.orientation) ? window.orientation : 0;
+}
+function applyHeading(rawHeading, source) {
+  if (rawHeading === null || rawHeading === undefined) return;
+  if (source === 'compass') {
+    lastCompassAt = Date.now();
+    clearTimeout(compassFallbackTimer);
+  } else if (source === 'gps' && Date.now() - lastCompassAt < 3000) {
+    return; // 羅盤有在更新時不讓 GPS 方向搶方向盤
+  }
+  const smoothed = Compass.smoothHeading(currentHeading, rawHeading, 0.25, 3);
+  if (smoothed === currentHeading && source === headingSource) return;
+  currentHeading = smoothed;
+  headingSource = source;
+  if (headingMode && map && map._rotateReady) {
+    map.setBearing(Compass.mapBearingForHeading(currentHeading));
+  }
+  updateHeadingArrow();
+}
+function onDeviceOrientation(event) {
+  const heading = Compass.headingFromOrientation(event, screenAngleDeg());
+  if (heading !== null) applyHeading(heading, 'compass');
+}
+function startCompassListening() {
+  if (compassListening) return;
+  compassListening = true;
+  if ('ondeviceorientationabsolute' in window) {
+    window.addEventListener('deviceorientationabsolute', onDeviceOrientation);
+  }
+  // iOS Safari 只有 deviceorientation + webkitCompassHeading；
+  // 非 absolute 的 alpha 會被 headingFromOrientation 拒絕，不會誤用。
+  window.addEventListener('deviceorientation', onDeviceOrientation);
+}
+function useGpsHeadingFallback(message) {
+  headingSource = 'gps';
+  toast(message);
+  if (currentHeading !== null && headingMode && map && map._rotateReady) {
+    map.setBearing(Compass.mapBearingForHeading(currentHeading));
+  }
+  updateHeadingArrow();
+}
+async function toggleHeadingMode() {
+  if (headingMode) {
+    headingMode = false;
+    clearTimeout(compassFallbackTimer);
+    if (compassBtn) {
+      compassBtn.classList.remove('active');
+      compassBtn.setAttribute('aria-pressed', 'false');
+    }
+    if (map && map._rotateReady) {
+      if (map.resetNorth) map.resetNorth({ animate: true, duration: 0.4 });
+      else map.setBearing(0);
+    }
+    updateHeadingArrow();
+    toast('🧭 羅盤模式關閉，地圖回到北方朝上');
+    return;
+  }
+  if (!map) return toast('📍 地圖尚未載入');
+  if (!map._rotateReady) {
+    return toast('🧭 地圖旋轉外掛載入失敗，暫時只能北方朝上');
+  }
+  headingMode = true;
+  if (compassBtn) {
+    compassBtn.classList.add('active');
+    compassBtn.setAttribute('aria-pressed', 'true');
+  }
+  // iOS 13+ 必須在使用者點擊的當下請求方向感測器權限。
+  let permission = 'granted';
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      permission = await DeviceOrientationEvent.requestPermission();
+    }
+  } catch (_) { permission = 'denied'; }
+  if (!headingMode) return; // 請求權限期間使用者又關掉了
+  if (permission !== 'granted' ||
+      typeof DeviceOrientationEvent === 'undefined') {
+    useGpsHeadingFallback('🧭 羅盤不可用或未授權，改用 GPS 移動方向轉地圖（走動時才更新）');
+    return;
+  }
+  startCompassListening();
+  toast('🧭 羅盤模式開啟，地圖跟著你的朝向轉');
+  if (currentHeading !== null) {
+    map.setBearing(Compass.mapBearingForHeading(currentHeading));
+  }
+  updateHeadingArrow();
+  // 2.5 秒內沒有羅盤事件（桌機、無磁力計）就切到 GPS 移動方向。
+  clearTimeout(compassFallbackTimer);
+  const startedAt = Date.now();
+  compassFallbackTimer = setTimeout(() => {
+    if (headingMode && lastCompassAt < startedAt) {
+      useGpsHeadingFallback('🧭 沒收到羅盤訊號，改用 GPS 移動方向轉地圖（走動時才更新）');
+    }
+  }, 2500);
+}
+
+// ---------- 開局抽籤翻卡 ----------
+// 只揭曉自己的角色：卡背名字快速輪播，點卡立即翻開、或約 2.2 秒後
+// 自動翻開；正面是獵人紅卡／逃跑者綠卡，停留約 2 秒後進入躲藏期
+// （翻開後再點一下可直接進入）。以 code+startedAt 記住已看過，
+// 重連／被感染都不會重播；開局超過 10 秒才連上的人不補播。
+let drawFlipped = false;
+function closeDraw() {
+  clearInterval(drawShuffleTimer); clearTimeout(drawRevealTimer);
+  clearTimeout(drawCloseTimer);
+  drawShuffleTimer = drawRevealTimer = drawCloseTimer = null;
+  drawFlipped = false;
+  $('drawOverlay').classList.remove('show');
+  $('drawCard').classList.remove('flipped');
+}
+function flipDraw() {
+  if (drawFlipped || !$('drawOverlay').classList.contains('show')) return;
+  drawFlipped = true;
+  clearInterval(drawShuffleTimer); clearTimeout(drawRevealTimer);
+  drawShuffleTimer = drawRevealTimer = null;
+  $('drawCard').classList.add('flipped');
+  drawCloseTimer = setTimeout(closeDraw, 2000);
+}
+$('drawOverlay').onclick = () => { if (drawFlipped) closeDraw(); else flipDraw(); };
+function maybeShowDraw(s) {
+  if (s.status !== 'playing') { closeDraw(); return; }
+  if (!s.me.role || !s.startedAt) return;
+  const key = 'ntuDraw:' + s.code + ':' + s.startedAt;
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+  } catch (_) { if (maybeShowDraw._seen === key) return; maybeShowDraw._seen = key; }
+  if (s.serverNow - s.startedAt > 10000) return;
+  const names = s.players.map(p => p.name);
+  const myRole = s.me.role;
+  drawFlipped = false;
+  $('drawCard').classList.remove('flipped');
+  $('drawFront').className = 'drawFace drawFront ' + myRole;
+  $('drawIcon').textContent = myRole === 'hunter' ? '🧟' : '🏃';
+  $('drawRole').textContent = myRole === 'hunter' ? '獵人' : '逃跑者';
+  $('drawFrontName').textContent = s.me.name;
+  $('drawFrontHint').textContent = myRole === 'hunter'
+    ? '躲藏期結束後開始抓人，100 公尺內雷達會顯示獵物距離！'
+    : '快散開躲好，躲藏期結束後開始跑任務！';
+  $('drawName').textContent = names[0] || '？？？';
+  $('drawOverlay').classList.add('show');
+  drawShuffleTimer = setInterval(() => {
+    $('drawName').textContent =
+      names[Math.floor(Math.random() * names.length)] || '？？？';
+  }, 90);
+  drawRevealTimer = setTimeout(flipDraw, 2200);
 }
 
 // ---------- 渲染 ----------
@@ -552,6 +849,10 @@ function escapeHtml(s) {
 function render(s) {
   state = s; render._at = Date.now();
   tickHud._offset = s.serverNow - render._at;
+  // 角色主題：獵人紅、逃跑者綠、大廳中性；被感染立刻變紅。
+  document.body.dataset.role =
+    s.status === 'lobby' ? '' : (s.me.role || '');
+  maybeShowDraw(s);
   $('viewHome').classList.add('hidden');
   $('chatSection').classList.remove('hidden');
   $('viewLobby').classList.toggle('hidden', s.status !== 'lobby');
@@ -589,6 +890,17 @@ function render(s) {
       ? '🧟 躲藏期中，獵人還不能抓人' : '🧟 我被感染了';
     $('checkinBtn').disabled = !s.me.mission;
     $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
+    // 獵人雷達：伺服器只給最近獵物距離（四捨五入到十位數），
+    // 100 公尺外／躲藏期／逃跑者都是 null，不顯示。
+    const radar = $('radarBanner');
+    if (s.me.role === 'hunter' && s.me.radarDistanceM !== null &&
+        s.me.radarDistanceM !== undefined) {
+      radar.style.display = 'block';
+      radar.classList.toggle('close', s.me.radarDistanceM <= 30);
+      radar.textContent = s.me.radarDistanceM === 0
+        ? '📡 最近獵物就在身邊！'
+        : '📡 最近獵物約 ' + s.me.radarDistanceM + ' 公尺';
+    } else radar.style.display = 'none';
 
     if (s.me.mission) {
       $('missionName').textContent = '📍 ' + s.me.mission.name;
