@@ -22,16 +22,18 @@ function referencePhotoPath(checkpointId) {
 
 // Approximate real coordinates (lat, lng) on NTU campus.
 const CHECKPOINTS = [
-{ id: 'library', name: '總圖書館', lat: 25.01730, lng: 121.54000},
-{ id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.01790, lng: 121.53960},
-{ id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690},
-{ id: 'farm', name: '舟山路農場', lat: 25.01450, lng: 121.53650},
-{ id: 'gym', name: '綜合體育館（新體）', lat: 25.02190, lng: 121.53550},
-{ id: 'activity2', name: '第二活動中心', lat: 25.01390, lng: 121.54090},
-{ id: 'engineering',name: '工學院', lat: 25.01950, lng: 121.54250},
-{ id: 'science', name: '理學院（思亮館）', lat: 25.01900, lng: 121.53750},
-{ id: 'management', name: '管理學院', lat: 25.01580, lng: 121.54350},
-{ id: 'extension', name: '進修推廣學院', lat: 25.01350, lng: 121.54550},
+{ id: 'library', name: '總圖書館', lat: 25.01730, lng: 121.54000, photoGuide: '站在總圖前廣場，拍到建築正面'},
+{ id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.01790, lng: 121.53960, photoGuide: '拍到傅鐘本體＋椰林大道背景'},
+{ id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690, photoGuide: '站在湖邊拍到湖面＋涼亭或對岸建築'},
+{ id: 'farm', name: '舟山路農場', lat: 25.01450, lng: 121.53650, photoGuide: '拍到農場入口或溫室／田地'},
+{ id: 'gym', name: '綜合體育館（新體）', lat: 25.02190, lng: 121.53550, photoGuide: '拍到體育館正面或招牌'},
+{ id: 'eso', name: '工科海洋系館門口', lat: 25.01960, lng: 121.54130, photoGuide: '拍到系館門口或招牌'},
+{ id: 'soclib', name: '社會科學院圖書館', lat: 25.02160, lng: 121.54290, photoGuide: '拍到圖書館入口或招牌'},
+{ id: 'maingate', name: '台大校門口', lat: 25.01370, lng: 121.53460, photoGuide: '拍到校門口大門或「國立臺灣大學」字樣'},
+{ id: 'crescent', name: '新月台', lat: 25.01980, lng: 121.53480, photoGuide: '拍到新月台本體或周邊地標'},
+{ id: 'xinsheng', name: '新生教學館', lat: 25.01840, lng: 121.54360, photoGuide: '拍到教學館正面或招牌'},
+{ id: 'law', name: '法律學院', lat: 25.02060, lng: 121.54440, photoGuide: '拍到法律學院建築正面或招牌'},
+{ id: 'management1', name: '管學院第一大樓', lat: 25.01580, lng: 121.54350, photoGuide: '拍到管學院第一大樓正面或招牌'},
 ];
 
 // Game boundary: polygon around NTU campus, edges placed across the
@@ -59,7 +61,7 @@ return inside;
 }
 
 const DEFAULT_CONFIG = {
-missionMs: 10 * 60 * 1000, // 任務限時 10 分鐘
+missionMs: 5 * 60 * 1000, // 任務限時 5 分鐘
 exposeMs: 60 * 1000, // 行蹤暴露 60 秒
 hunterIdleMs: 15 * 60 * 1000, // 獵人 15 分鐘沒感染人 -> 暴露
 pingMs: 3 * 60 * 1000, // ping 快照間隔 3 分鐘
@@ -433,7 +435,7 @@ return fs.createReadStream(full).pipe(res);
 }
 
 if (req.method === 'GET' && url.pathname === '/api/checkpoints') {
-return json(res, 200, { checkpoints: CHECKPOINTS});
+return json(res, 200, { checkpoints: CHECKPOINTS, boundary: BOUNDARY});
 }
 
 // Reference photo for a checkpoint (used by runner's browser to compute dHash).
