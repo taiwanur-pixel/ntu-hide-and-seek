@@ -37,20 +37,69 @@ const CHECKPOINTS = [
 { id: 'engcomplex', name: '工學院綜合大樓', lat: 25.01900, lng: 121.54100, photoGuide: '拍到工學院綜合大樓正面、入口或招牌'},
 { id: 'women1', name: '大一女（女生第一宿舍）', lat: 25.01503, lng: 121.53487, photoGuide: '拍到宿舍建築正面、入口或招牌'},
 { id: 'greenhouse', name: '綠色小屋', lat: 25.01556, lng: 121.53585, photoGuide: '拍到綠色小屋建築正面、入口或招牌'},
+{ id: 'mingda', name: '明達館', lat: 25.01970, lng: 121.54380, photoGuide: '拍到明達館正面或招牌'},
 ];
 
-// Game boundary: polygon around NTU campus, edges placed across the
-// surrounding roads (Roosevelt Rd / Xinhai Rd / Xinsheng S Rd / Keelung Rd)
-// as a buffer against GPS drift. Approximate coordinates, adjustable.
+// Game boundary: user-drawn polygon (2026-12-17, 57 points, exact values
+// from boundary-user.json via boundary editor).
 const BOUNDARY = [
-{ lat: 25.0235, lng: 121.5325 }, // NW, across Roosevelt Rd / Xinhai Rd
-{ lat: 25.0240, lng: 121.5380 }, // N, across Xinhai Rd
-{ lat: 25.0230, lng: 121.5445 }, // NE, across Xinsheng S Rd
-{ lat: 25.0180, lng: 121.5480 }, // E, across Keelung Rd
-{ lat: 25.0115, lng: 121.5470 }, // SE, across Keelung Rd
-{ lat: 25.0105, lng: 121.5400 }, // S
-{ lat: 25.0110, lng: 121.5330 }, // SW, across Roosevelt Rd
-{ lat: 25.0170, lng: 121.5315 }, // W, across Roosevelt Rd
+{ lat: 25.012155, lng: 121.536384 },
+{ lat: 25.012622, lng: 121.536062 },
+{ lat: 25.013341, lng: 121.535568 },
+{ lat: 25.013749, lng: 121.535096 },
+{ lat: 25.014391, lng: 121.53456 },
+{ lat: 25.014993, lng: 121.533916 },
+{ lat: 25.015518, lng: 121.533401 },
+{ lat: 25.015868, lng: 121.532907 },
+{ lat: 25.016237, lng: 121.532543 },
+{ lat: 25.016432, lng: 121.532393 },
+{ lat: 25.016704, lng: 121.532629 },
+{ lat: 25.016956, lng: 121.532993 },
+{ lat: 25.017695, lng: 121.533337 },
+{ lat: 25.019095, lng: 121.533616 },
+{ lat: 25.019833, lng: 121.533744 },
+{ lat: 25.020805, lng: 121.53398 },
+{ lat: 25.022185, lng: 121.534216 },
+{ lat: 25.022323, lng: 121.534495 },
+{ lat: 25.022294, lng: 121.534839 },
+{ lat: 25.022304, lng: 121.535504 },
+{ lat: 25.022285, lng: 121.536148 },
+{ lat: 25.022333, lng: 121.536609 },
+{ lat: 25.022333, lng: 121.537092 },
+{ lat: 25.022265, lng: 121.537349 },
+{ lat: 25.022119, lng: 121.537757 },
+{ lat: 25.021828, lng: 121.538143 },
+{ lat: 25.021604, lng: 121.538486 },
+{ lat: 25.021342, lng: 121.539055 },
+{ lat: 25.021235, lng: 121.539817 },
+{ lat: 25.021255, lng: 121.540225 },
+{ lat: 25.021206, lng: 121.540911 },
+{ lat: 25.021216, lng: 121.541877 },
+{ lat: 25.021148, lng: 121.542617 },
+{ lat: 25.021128, lng: 121.543186 },
+{ lat: 25.021148, lng: 121.543465 },
+{ lat: 25.021089, lng: 121.543872 },
+{ lat: 25.020982, lng: 121.544226 },
+{ lat: 25.020856, lng: 121.544602 },
+{ lat: 25.020565, lng: 121.544913 },
+{ lat: 25.020273, lng: 121.545246 },
+{ lat: 25.019923, lng: 121.545578 },
+{ lat: 25.019738, lng: 121.545846 },
+{ lat: 25.019476, lng: 121.546147 },
+{ lat: 25.019214, lng: 121.546383 },
+{ lat: 25.019039, lng: 121.546426 },
+{ lat: 25.018728, lng: 121.546115 },
+{ lat: 25.018115, lng: 121.545278 },
+{ lat: 25.017492, lng: 121.544527 },
+{ lat: 25.016413, lng: 121.543218 },
+{ lat: 25.015374, lng: 121.542038 },
+{ lat: 25.014372, lng: 121.540911 },
+{ lat: 25.013303, lng: 121.539592 },
+{ lat: 25.012604, lng: 121.538819 },
+{ lat: 25.011991, lng: 121.538014 },
+{ lat: 25.011476, lng: 121.537403 },
+{ lat: 25.01135, lng: 121.53707 },
+{ lat: 25.011272, lng: 121.536845 },
 ];
 function pointInPolygon(pos, poly) {
 let inside = false;
