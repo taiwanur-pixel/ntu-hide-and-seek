@@ -197,6 +197,13 @@ p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonu
 // 200m→0.82, 500m→0.29, 800m→0.042, 1000m→0.0072, 1100m→0.0025.
 const missionWeight = d => Math.exp(-((d / 450) ** 2));
 
+// Catch point splitting (user decision 2026-12-17): hunters within 20m of
+// the caught runner split the 500 infection points equally, each share
+// rounded to the nearest 10 (2->250, 3->170, 4->130; total may differ
+// slightly from 500, user OK). No hunter within 20m / GPS unknown ->
+// fallback: runner picks one catcher who gets the full 500.
+const splitShare = n => Math.round(500 / n / 10) * 10;
+
 function weightedPick(candidates, pos, rand = Math.random) {
 const hasPos = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lng);
 if (!hasPos) { // GPS unknown -> uniform random fallback
@@ -674,20 +681,35 @@ case 'infect': {
 if (room.status!== 'playing' || player.role!== 'runner') {
 return json(res, 409, { error: '只有逃跑者可以被感染'});
 }
-let catcher = null;
-if (body.catcherId) {
-catcher = room.players.get(body.catcherId);
+const hasPos = player.pos && Number.isFinite(player.pos.lat) && Number.isFinite(player.pos.lng);
+const nearby = hasPos ? [...room.players.values()].filter(p =>
+p.role === 'hunter' && p.pos && Number.isFinite(p.pos.lat) &&
+haversineM(player.pos, p.pos) <= 20) : [];
+let sharers;
+if (nearby.length) {
+sharers = nearby; // auto-split; runner does not pick a catcher
+} else {
+if (!body.catcherId) {
+return json(res, 409, { error: '附近沒有獵人，請選擇抓到你的獵人', needCatcher: true });
+}
+const catcher = room.players.get(body.catcherId);
 if (!catcher || catcher.role!== 'hunter') {
 return json(res, 400, { error: '指定的獵人不存在'});
 }
+sharers = [catcher];
 }
+const share = splitShare(sharers.length);
 player.role = 'hunter';
 player.hunterSince = t; player.lastInfectionAt = t;
 player.missionId = null; player.missionDeadline = null;
 player.exposedUntil = null; player.exposedTo = null;
-if (catcher) { catcher.scores.infection += 500; catcher.infections += 1; catcher.lastInfectionAt = t;}
+for (const h of sharers) {
+h.scores.infection += share; h.infections += 1; h.lastInfectionAt = t;
+}
 const alive = [...room.players.values()].filter(p => p.role === 'runner').length;
-announce(room, `${player.name} 已被感染，剩餘存活者 ${alive} 人`);
+announce(room, sharers.length > 1
+? `${player.name} 已被感染（${sharers.map(h => h.name).join('、')} 平分，各 +${share} 分），剩餘存活者 ${alive} 人`
+: `${player.name} 已被感染（${sharers[0].name} +${share} 分），剩餘存活者 ${alive} 人`);
 if (alive === 0) endGame(room, true); else broadcast(room);
 return json(res, 200, { ok: true, state: stateFor(room, player)});
 }
@@ -739,4 +761,4 @@ server.listen(PORT, () => {
 console.log(`台大校園感染躲貓貓 server listening on http://localhost:${PORT}`);
 });
 }
-module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick };
+module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick, splitShare };
