@@ -7,6 +7,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const Voice = require('./public/voice.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -966,8 +967,13 @@ if (channel === 'runner' && player.role!== 'runner') {
 return json(res, 403, { error: '只有逃跑者可以在逃跑者頻道發言'});
 }
 const isVoice = body.kind === 'voice';
+let voiceMime = null;
 if (isVoice) {
-if (!body.audio || typeof body.audio!== 'string' || body.audio.length > 2_000_000) {
+// Normalize e.g. 'audio/webm;codecs=opus' -> 'audio/webm' so the data:
+// URL receivers build stays well-formed; reject unknown types/bad base64.
+voiceMime = Voice.normalizeMime(body.mime || 'audio/webm');
+if (!voiceMime || !Voice.isValidBase64(body.audio) ||
+body.audio.length > 2_000_000) {
 return json(res, 400, { error: '語音訊息過大或格式錯誤'});
 }
 } else if (!body.text ||!String(body.text).trim()) {
@@ -978,7 +984,7 @@ id: uid(), channel, type: isVoice? 'voice': 'text',
 fromId: player.id, fromName: player.name, role: player.role,
 text: isVoice? '': String(body.text).slice(0, 500),
 audio: isVoice? body.audio: undefined,
-mime: isVoice? String(body.mime || 'audio/webm'): undefined,
+mime: isVoice? voiceMime: undefined,
 durationSec: isVoice? Math.min(15, Number(body.durationSec) || 0): undefined,
 at: t,
 });
