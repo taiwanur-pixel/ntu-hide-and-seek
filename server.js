@@ -190,19 +190,37 @@ const totalScore = p => Math.max(0,
 p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonus
 - (p.scores.penalty || 0));
 
+// Distance-weighted mission draw (user decision 2026-12-17): weight decays
+// nonlinearly (Gaussian) with distance from the player's CURRENT GPS
+// position, so far checkpoints are very unlikely but never impossible —
+// no hard distance cap ("抽到算運氣不好"). w(d) = exp(-(d/300)^2):
+// 200m→0.64, 500m→0.062, 800m→0.00082, 1100m→1.4e-6.
+const missionWeight = d => Math.exp(-((d / 300) ** 2));
+
+function weightedPick(candidates, pos, rand = Math.random) {
+const hasPos = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lng);
+if (!hasPos) { // GPS unknown -> uniform random fallback
+return candidates[Math.floor(rand() * candidates.length)];
+}
+const weights = candidates.map(c => missionWeight(haversineM(pos, c)));
+const total = weights.reduce((a, b) => a + b, 0);
+let r = rand() * total;
+for (let i = 0; i < candidates.length; i++) {
+r -= weights[i];
+if (r < 0) return candidates[i];
+}
+return candidates[candidates.length - 1];
+}
+
 function drawMission(room, player) {
 const prev = CHECKPOINTS.find(c => c.id === player.lastMissionId);
 let candidates = CHECKPOINTS.filter(c => c.id!== player.lastMissionId);
 if (prev) {
-// Avoid too-close to previous; also avoid always drawing the single farthest.
-const withDist = candidates.map(c => ({ c, d: haversineM(prev, c)}))
-.sort((a, b) => a.d - b.d);
-const notClose = withDist.filter(x => x.d >= 250);
-let pool = notClose.length? notClose: withDist;
-if (pool.length > 2) pool = pool.slice(0, -1); // drop farthest
-candidates = pool.map(x => x.c);
+// Avoid too-close to previous checkpoint (no challenge).
+const notClose = candidates.filter(c => haversineM(prev, c) >= 250);
+if (notClose.length) candidates = notClose;
 }
-const pick = candidates[crypto.randomInt(candidates.length)];
+const pick = weightedPick(candidates, player.pos);
 player.missionId = pick.id;
 player.missionDeadline = now() + room.config.missionMs;
 return pick;
@@ -721,4 +739,4 @@ server.listen(PORT, () => {
 console.log(`台大校園感染躲貓貓 server listening on http://localhost:${PORT}`);
 });
 }
-module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon };
+module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick };
