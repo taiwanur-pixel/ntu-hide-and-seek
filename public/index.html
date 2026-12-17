@@ -181,6 +181,11 @@
       <div class="muted">目前任務（5 分鐘內到達打卡）</div>
       <div style="font-size:24px;font-weight:900" id="missionName">-</div>
       <div class="muted" id="missionGuide"></div>
+      <div id="missionRefWrap" class="hidden" style="margin-top:8px">
+        <div class="muted">參考照：照這個角度拍</div>
+        <img id="missionRefImg" alt="任務點參考照"
+             style="width:100%;max-height:240px;object-fit:cover;border-radius:8px;margin-top:4px">
+      </div>
       <div class="muted" id="missionInfo"></div>
       <div style="height:8px"></div>
       <button id="checkinBtn" style="width:100%">📸 到達，拍照打卡</button>
@@ -486,6 +491,21 @@ function render(s) {
     if (s.me.mission) {
       $('missionName').textContent = '📍 ' + s.me.mission.name;
       $('missionGuide').textContent = s.me.mission.photoGuide ? '📸 ' + s.me.mission.photoGuide : '';
+      // Reference photo for angle guidance; only reload when the URL changes,
+      // hide gracefully if there is none or it fails to load.
+      const refImg = $('missionRefImg'), refWrap = $('missionRefWrap');
+      if (s.me.mission.referenceUrl) {
+        if (refImg.dataset.url !== s.me.mission.referenceUrl) {
+          refImg.dataset.url = s.me.mission.referenceUrl;
+          refImg.onerror = () => refWrap.classList.add('hidden');
+          refImg.onload = () => refWrap.classList.remove('hidden');
+          refImg.src = s.me.mission.referenceUrl;
+        }
+      } else {
+        refImg.dataset.url = '';
+        refImg.removeAttribute('src');
+        refWrap.classList.add('hidden');
+      }
       if (map) {
         if (missionMarker) missionMarker.setLatLng([s.me.mission.lat, s.me.mission.lng]);
         else missionMarker = L.marker([s.me.mission.lat, s.me.mission.lng]).addTo(map);
@@ -494,6 +514,9 @@ function render(s) {
       }
     } else if (s.me.role === 'runner') {
       $('missionName').textContent = '⚠️ 行蹤暴露中，撐過去！';
+      $('missionGuide').textContent = '';
+      $('missionRefWrap').classList.add('hidden');
+      $('missionRefImg').dataset.url = '';
     }
 
     // 即時暴露位置（紅色）+ ping 快照（橘色）
