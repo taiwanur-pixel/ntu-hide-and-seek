@@ -30,6 +30,9 @@
   .tag { font-size:13px; padding:2px 9px; border-radius:99px; font-weight:700; }
   .tag.hunter { background:#3d1512; color:#ff9d97; } .tag.runner { background:#0f2d1a; color:#7ee2a0; }
   #map { height:340px; border-radius:14px; border:1px solid var(--line); z-index:0; }
+  .locate-control a { width:44px; height:44px; line-height:44px; font-size:22px;
+    text-align:center; text-decoration:none; display:block; background:#fff;
+    border-radius:8px; box-shadow:0 1px 5px rgba(0,0,0,.45); cursor:pointer; }
   #mapFallback { display:none; padding:14px; }
   .hud { display:flex; gap:8px; text-align:center; }
   .hud .cell { flex:1; background:var(--card); border:1px solid var(--line);
@@ -470,6 +473,23 @@ function initMap() {
   map = L.map('map').setView([25.0173, 121.5400], 15);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
+  // 回到自己位置按鈕
+  const LocateControl = L.Control.extend({
+    options: { position: 'bottomleft' },
+    onAdd() {
+      const div = L.DomUtil.create('div', 'leaflet-bar locate-control');
+      const btn = L.DomUtil.create('a', '', div);
+      btn.id = 'locateBtn';
+      btn.href = '#';
+      btn.title = '回到自己位置';
+      btn.setAttribute('aria-label', '回到自己位置');
+      btn.textContent = '🎯';
+      L.DomEvent.disableClickPropagation(div);
+      L.DomEvent.on(btn, 'click', e => { L.DomEvent.preventDefault(e); centerOnMe(); });
+      return div;
+    }
+  });
+  map.addControl(new LocateControl());
   map.on('click', e => {
     simPos = { lat: e.latlng.lat, lng: e.latlng.lng };
     myPos = simPos;
@@ -492,6 +512,11 @@ function setMarker(key, lat, lng, color, label) {
   else markers[key] = L.circleMarker([lat, lng],
     { radius: 10, color, fillColor: color, fillOpacity: .85 })
     .addTo(map).bindTooltip(label, { permanent: true, direction: 'top' });
+}
+function centerOnMe() {
+  if (!myPos) return toast('📍 尚未取得 GPS 位置，請確認定位權限已開啟');
+  if (!map) return toast('📍 地圖尚未載入');
+  map.flyTo([myPos.lat, myPos.lng], Math.max(map.getZoom(), 17));
 }
 function updateMyMarker() {
   if (!map || !myPos) return;
