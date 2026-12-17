@@ -102,6 +102,8 @@
       <input id="joinName" placeholder="你的名字" maxlength="20">
       <input id="joinCode" placeholder="6 碼邀請碼" maxlength="6"
              style="text-transform:uppercase; letter-spacing:4px; font-size:22px; text-align:center">
+      <p class="muted hidden" id="joinPrefillHint" style="text-align:center;margin:4px 0">
+        ✅ 已自動填入邀請碼，輸入名字後按加入就好</p>
       <button id="joinBtn" class="secondary" style="width:100%">加入</button>
     </div>
     <details class="card rules" open>
@@ -161,7 +163,10 @@
     <div class="card">
       <div class="muted" style="text-align:center">邀請碼（分享給朋友）</div>
       <div class="big-code" id="roomCode"></div>
-      <div class="muted" style="text-align:center" id="lobbyInfo"></div>
+      <div style="height:8px"></div>
+      <button id="copyInviteBtn" class="secondary" style="width:100%">📋 複製邀請連結</button>
+      <p class="muted" style="text-align:center;margin:6px 0 0">貼給朋友，點連結就自動填好邀請碼</p>
+      <div class="muted" style="text-align:center;margin-top:8px" id="lobbyInfo"></div>
     </div>
     <div class="card"><h2>玩家</h2><div id="lobbyPlayers"></div></div>
     <div class="card hidden" id="hostLobbyControls">
@@ -286,6 +291,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="dhash.js"></script>
+<script src="invite.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -329,6 +335,36 @@ function distM(a, b) {
   const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dLng/2)**2;
   return 2 * R * Math.asin(Math.sqrt(s));
 }
+
+// ---------- 邀請分享 ----------
+// 開啟 ?room=XXXXXX（或 ?code=）時自動填入邀請碼，只要輸入名字按加入。
+const urlRoomCode = Invite.parseRoomCode(location.search);
+if (urlRoomCode) {
+  $('joinCode').value = urlRoomCode;
+  $('joinPrefillHint').classList.remove('hidden');
+  if (!session || session.code !== urlRoomCode) $('joinName').focus();
+}
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  }
+  // Fallback for older browsers / non-secure contexts.
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) {}
+  ta.remove();
+  return ok;
+}
+$('copyInviteBtn').onclick = async () => {
+  const code = (state && state.code) || (session && session.code) ||
+    $('roomCode').textContent.trim();
+  if (!Invite.normalizeRoomCode(code)) return toast('目前沒有房間邀請碼');
+  const text = Invite.inviteText(location.origin, code);
+  if (await copyText(text)) toast('📋 複製成功，貼給朋友一起來玩！');
+  else toast('複製失敗，請手動複製邀請碼 ' + code);
+};
 
 // ---------- 房間 ----------
 $('createBtn').onclick = async () => {
@@ -897,6 +933,8 @@ voiceBtn.addEventListener('pointerleave', stopRec);
 // ---------- 重新整理後重連 ----------
 (async () => {
   if (!session) return;
+  // 點了別的房間的邀請連結進來：不要自動重連舊房間，留在首頁加入新房間。
+  if (urlRoomCode && urlRoomCode !== session.code) return;
   try {
     const r = await fetch('/api/rooms/' + session.code + '/state?token=' +
       encodeURIComponent(session.token));
