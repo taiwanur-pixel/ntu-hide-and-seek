@@ -125,6 +125,7 @@ survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50（只計在線時間）
 offlineMs: 60 * 1000, // 60 秒無活動（且無 SSE 連線）標示離線
 offlineKickMs: 10 * 60 * 1000, // 連續離線 10 分鐘自動移出
 checkinRadiusM: 40,
+radarRadiusM: 100, // 獵人雷達：最近逃跑者在 100 公尺內時顯示距離（不給方向／位置）
 photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
 outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
 outOfBoundsGraceMs: 60 * 1000, // 開局 60 秒內不判定出界（散開／定位穩定）
@@ -141,6 +142,7 @@ survivalMs: 30 * 1000,
 offlineMs: 60 * 1000, // 快速測試不縮短離線判定（測試以 config 覆寫）
 offlineKickMs: 10 * 60 * 1000,
 checkinRadiusM: 40,
+radarRadiusM: 100,
 photoSimilarityThreshold: 0.5,
 outOfBoundsMs: 5 * 1000,
 outOfBoundsGraceMs: 0,
@@ -266,6 +268,38 @@ const missionWeight = d => Math.exp(-((d / 450) ** 2));
 // slightly from 500, user OK). No hunter within 20m / GPS unknown ->
 // fallback: runner picks one catcher who gets the full 500.
 const splitShare = n => Math.round(500 / n / 10) * 10;
+
+// Hunter radar (user decision 2026-12-17): hunters otherwise wander blind,
+// so during the hunt a hunter sees the distance to the nearest alive
+// runner when within config.radarRadiusM (default 100m) — distance only,
+// no direction and no exact position, rounded to the nearest 10m to
+// soften GPS jitter. Runners get no hunter distance, and there is no
+// radar during the hide phase. The server computes it per viewer, so
+// runner coordinates never leak to hunters through this field.
+const roundRadarM = d => Math.round(d / 10) * 10;
+function nearestRunnerDistanceM(room, viewer) {
+if (room.status !== 'playing' || !room.huntStarted ||
+viewer.role !== 'hunter' || !viewer.pos ||
+!Number.isFinite(viewer.pos.lat) || !Number.isFinite(viewer.pos.lng)) return null;
+let nearest = null;
+for (const p of room.players.values()) {
+if (p.role !== 'runner' || !p.pos ||
+!Number.isFinite(p.pos.lat) || !Number.isFinite(p.pos.lng)) continue;
+const d = haversineM(viewer.pos, p.pos);
+if (nearest === null || d < nearest) nearest = d;
+}
+if (nearest === null || nearest > (room.config.radarRadiusM || 100)) return null;
+return roundRadarM(nearest);
+}
+// Snapshot of every hunter's radar value, to push state only when a
+// rounded distance actually changes (position updates arrive every ~5s).
+function radarSnapshot(room) {
+const snap = {};
+for (const p of room.players.values()) {
+if (p.role === 'hunter') snap[p.id] = nearestRunnerDistanceM(room, p);
+}
+return snap;
+}
 
 function weightedPick(candidates, pos, rand = Math.random) {
 const hasPos = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lng);
@@ -397,6 +431,9 @@ exposedUntil: viewer.exposedUntil && viewer.exposedUntil > t? viewer.exposedUnti
 // Mission reward snapshot: only the runner who earned it sees it, frozen
 // at check-in time; cleared on infection / game end.
 hunterSnapshot: viewer.role === 'runner' ? viewer.hunterSnapshot : null,
+// Hunter radar: nearest alive runner distance (rounded to 10m) within
+// radarRadiusM, hunt phase only; null for runners / hide / out of range.
+radarDistanceM: nearestRunnerDistanceM(room, viewer),
 hunterSince: viewer.hunterSince,
 outSince: viewer.outSince,
 outDeadline: viewer.outSince !== null && viewer.outNextDeductAt === null
@@ -673,7 +710,7 @@ code: randCode(), status: 'lobby', durationMin, fast,
 config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.config || {})};
 cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
   Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
-for (const k of ['offlineMs', 'offlineKickMs']) {
+for (const k of ['offlineMs', 'offlineKickMs', 'radarRadiusM']) {
 cfg[k] = Number(cfg[k]) > 0 ? Number(cfg[k]) : DEFAULT_CONFIG[k];
 }
 return cfg; })(),
@@ -773,9 +810,15 @@ return json(res, 400, { error: '座標格式錯誤'});
 }
 player.pos = { lat, lng}; player.posAt = t;
 const boundaryChanged = evaluateBoundary(room, player, t);
+// Hunter radar updates live with positions: push state when any hunter's
+// rounded nearest-runner distance changes (appears / moves / disappears).
+const radarNow = radarSnapshot(room);
+const radarChanged = JSON.stringify(radarNow) !== JSON.stringify(room._radarCache || {});
+room._radarCache = radarNow;
 // Push live position to opponents while exposed (throttled by client);
 // also push out-of-bounds warning start/clear immediately.
-if (boundaryChanged || (player.exposedUntil && player.exposedUntil > t)) broadcast(room);
+if (boundaryChanged || radarChanged ||
+(player.exposedUntil && player.exposedUntil > t)) broadcast(room);
 return json(res, 200, { ok: true});
 }
 case 'checkin': {
@@ -959,4 +1002,4 @@ server.listen(PORT, () => {
 console.log(`台大校園感染躲貓貓 server listening on http://localhost:${PORT}`);
 });
 }
-module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick, splitShare };
+module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick, splitShare, roundRadarM, nearestRunnerDistanceM };
