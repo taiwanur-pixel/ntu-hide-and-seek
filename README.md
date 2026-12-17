@@ -200,7 +200,7 @@
 ### 檔案
 
 - `server.js` — 伺服器：房間、角色分配、任務、暴露、計分、聊天權限、語音訊息轉發
-- `public/index.html` — 前端：手機優先深色介面、Leaflet 地圖（OpenStreetMap，CDN 被擋時降級顯示任務點清單）、三頻道聊天＋快捷短語＋語音訊息、Wake Lock 螢幕常亮、GPS 定位與測試模擬位置
+- `public/index.html` — 前端：手機優先深色介面、Leaflet 地圖（OpenStreetMap，CDN 被擋時降級顯示任務點清單；左下角 🎯「回到自己位置」按鈕把地圖移回玩家 GPS 位置並放大到至少 17 級，無 GPS 時 toast 提示）、三頻道聊天＋快捷短語＋語音訊息、Wake Lock 螢幕常亮、GPS 定位與測試模擬位置
 - `public/boundary-editor.html` — 邊界編輯頁：地圖點選畫新邊界、產生座標 JSON
 - `public/dhash.js` — 感知雜湊（dHash）相似度計算，前端與測試共用
 - `public/invite.js` — 邀請連結產生與 `?room=`／`?code=` 邀請碼解析，前端與測試共用
