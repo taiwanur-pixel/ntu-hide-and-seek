@@ -1,0 +1,1 @@
+{"description":"台大校園感染躲貓貓 — 多人連線網頁遊戲 MVP（零外部依賴）","engines":{"node":">=18"},"name":"ntu-hide-and-seek","private":true,"scripts":{"start":"node server.js","test":"node test.js"},"version":"0.1.0"}

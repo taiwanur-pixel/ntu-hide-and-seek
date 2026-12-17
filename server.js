@@ -1,0 +1,663 @@
+'use strict';
+/* 台大校園感染躲貓貓 — multiplayer MVP server
+* Zero external dependencies: Node built-in http + SSE + REST POST.
+* In-memory rooms only (restart = rooms gone). See README.md for rules.
+*/
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const REFERENCES_DIR = process.env.REFERENCES_DIR || path.join(__dirname, 'references');
+const REFERENCE_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
+function referencePhotoPath(checkpointId) {
+  for (const ext of REFERENCE_EXTS) {
+    const full = path.join(REFERENCES_DIR, checkpointId + ext);
+    if (fs.existsSync(full)) return full;
+  }
+  return null;
+}
+
+// Approximate real coordinates (lat, lng) on NTU campus.
+const CHECKPOINTS = [
+{ id: 'library', name: '總圖書館', lat: 25.01730, lng: 121.54000},
+{ id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.01790, lng: 121.53960},
+{ id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690},
+{ id: 'farm', name: '舟山路農場', lat: 25.01450, lng: 121.53650},
+{ id: 'gym', name: '綜合體育館（新體）', lat: 25.02190, lng: 121.53550},
+{ id: 'activity2', name: '第二活動中心', lat: 25.01390, lng: 121.54090},
+{ id: 'engineering',name: '工學院', lat: 25.01950, lng: 121.54250},
+{ id: 'science', name: '理學院（思亮館）', lat: 25.01900, lng: 121.53750},
+{ id: 'management', name: '管理學院', lat: 25.01580, lng: 121.54350},
+{ id: 'extension', name: '進修推廣學院', lat: 25.01350, lng: 121.54550},
+];
+
+// Game boundary: polygon around NTU campus, edges placed across the
+// surrounding roads (Roosevelt Rd / Xinhai Rd / Xinsheng S Rd / Keelung Rd)
+// as a buffer against GPS drift. Approximate coordinates, adjustable.
+const BOUNDARY = [
+{ lat: 25.0235, lng: 121.5325 }, // NW, across Roosevelt Rd / Xinhai Rd
+{ lat: 25.0240, lng: 121.5380 }, // N, across Xinhai Rd
+{ lat: 25.0230, lng: 121.5445 }, // NE, across Xinsheng S Rd
+{ lat: 25.0180, lng: 121.5480 }, // E, across Keelung Rd
+{ lat: 25.0115, lng: 121.5470 }, // SE, across Keelung Rd
+{ lat: 25.0105, lng: 121.5400 }, // S
+{ lat: 25.0110, lng: 121.5330 }, // SW, across Roosevelt Rd
+{ lat: 25.0170, lng: 121.5315 }, // W, across Roosevelt Rd
+];
+function pointInPolygon(pos, poly) {
+let inside = false;
+for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+const xi = poly[i].lng, yi = poly[i].lat;
+const xj = poly[j].lng, yj = poly[j].lat;
+if (((yi > pos.lat) !== (yj > pos.lat)) &&
+(pos.lng < (xj - xi) * (pos.lat - yi) / (yj - yi) + xi)) inside = !inside;
+}
+return inside;
+}
+
+const DEFAULT_CONFIG = {
+missionMs: 10 * 60 * 1000, // 任務限時 10 分鐘
+exposeMs: 60 * 1000, // 行蹤暴露 60 秒
+hunterIdleMs: 15 * 60 * 1000, // 獵人 15 分鐘沒感染人 -> 暴露
+pingMs: 3 * 60 * 1000, // ping 快照間隔 3 分鐘
+pingFastMs: 60 * 1000, // 最後 10 分鐘 ping 間隔 1 分鐘
+pingFastWindowMs: 10 * 60 * 1000,
+survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50
+checkinRadiusM: 40,
+photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
+outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
+outOfBoundsGraceMs: 60 * 1000, // 開局 60 秒內不判定出界（散開／定位穩定）
+outOfBoundsTickMs: 10 * 1000, // 判定出界後每 10 秒扣一次分
+outOfBoundsPenaltySchedule: [10, 20, 40, 80, 160], // 遞增扣分（毒圈式）
+outOfBoundsPenaltyCap: 200, // 之後每次扣分上限
+};
+//?fast=1 / fast:true shortens timers for testing.
+const FAST_CONFIG = {
+missionMs: 60 * 1000,
+exposeMs: 15 * 1000,
+hunterIdleMs: 60 * 1000,
+pingMs: 20 * 1000,
+pingFastMs: 10 * 1000,
+pingFastWindowMs: 60 * 1000,
+survivalMs: 30 * 1000,
+checkinRadiusM: 40,
+photoSimilarityThreshold: 0.5,
+outOfBoundsMs: 5 * 1000,
+outOfBoundsGraceMs: 0,
+outOfBoundsTickMs: 2 * 1000,
+outOfBoundsPenaltySchedule: [10, 20, 40, 80, 160],
+outOfBoundsPenaltyCap: 200,
+};
+
+const rooms = new Map(); // code -> room
+
+function randCode() {
+const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+let c;
+do {
+c = Array.from({ length: 6}, () => chars[crypto.randomInt(chars.length)]).join('');
+} while (rooms.has(c));
+return c;
+}
+const uid = () => crypto.randomUUID();
+const now = () => Date.now();
+
+function haversineM(a, b) {
+const R = 6371000, rad = Math.PI / 180;
+const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+const s = Math.sin(dLat / 2) ** 2 +
+Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+function makePlayer(name, isHost) {
+return {
+id: uid(), token: uid(), name: String(name || '玩家').slice(0, 20),
+isHost:!!isHost, role: null, // 'hunter' | 'runner'
+pos: null, posAt: null,
+missionId: null, missionDeadline: null, lastMissionId: null,
+exposedUntil: null, exposedTo: null, // 'hunter' | 'runner'
+hunterSince: null, lastInfectionAt: null, runnerSince: null, lastSurvivalAt: null,
+scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, penalty: 0},
+outSince: null, outLevel: 0, outNextDeductAt: null, // 出界計時／遞增扣分階級／下次扣分時間
+missionsDone: 0, infections: 0,
+clients: new Set(), // SSE responses
+};
+}
+const totalScore = p => Math.max(0,
+p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonus
+- (p.scores.penalty || 0));
+
+function drawMission(room, player) {
+const prev = CHECKPOINTS.find(c => c.id === player.lastMissionId);
+let candidates = CHECKPOINTS.filter(c => c.id!== player.lastMissionId);
+if (prev) {
+// Avoid too-close to previous; also avoid always drawing the single farthest.
+const withDist = candidates.map(c => ({ c, d: haversineM(prev, c)}))
+.sort((a, b) => a.d - b.d);
+const notClose = withDist.filter(x => x.d >= 250);
+let pool = notClose.length? notClose: withDist;
+if (pool.length > 2) pool = pool.slice(0, -1); // drop farthest
+candidates = pool.map(x => x.c);
+}
+const pick = candidates[crypto.randomInt(candidates.length)];
+player.missionId = pick.id;
+player.missionDeadline = now() + room.config.missionMs;
+return pick;
+}
+
+// Out-of-bounds (battle-royale zone style): continuously outside for
+// config.outOfBoundsMs -> judged out of bounds, announce once, then deduct
+// every config.outOfBoundsTickMs with escalating amounts
+// (schedule, then cap). First deduction happens at judgement.
+// Returning inside stops deductions and resets escalation.
+// Applies to runners and hunters alike. Score floored at 0.
+function outPenaltyForLevel(room, level) {
+const schedule = room.config.outOfBoundsPenaltySchedule || [10, 20, 40, 80, 160];
+return level < schedule.length ? schedule[level]
+: (room.config.outOfBoundsPenaltyCap || 200);
+}
+function deductOutOfBounds(room, p) {
+const amount = outPenaltyForLevel(room, p.outLevel);
+const actual = Math.min(amount, totalScore(p)); // floor at 0
+p.scores.penalty = (p.scores.penalty || 0) + actual;
+p.outLevel += 1;
+}
+function evaluateBoundary(room, p, t) {
+if (room.status !== 'playing' || !p.role || !p.pos) return false;
+const reset = () => {
+const had = p.outSince !== null || p.outLevel > 0;
+p.outSince = null; p.outLevel = 0; p.outNextDeductAt = null;
+return had;
+};
+if (t < room.startedAt + room.config.outOfBoundsGraceMs) return reset();
+if (pointInPolygon(p.pos, BOUNDARY)) return reset();
+if (p.outSince === null) { p.outSince = t; return true; }
+let changed = false;
+if (p.outNextDeductAt === null && t - p.outSince >= room.config.outOfBoundsMs) {
+// Judged out of bounds: announce once + first deduction immediately.
+deductOutOfBounds(room, p);
+p.outNextDeductAt = t + room.config.outOfBoundsTickMs;
+announce(room, `${p.name} 出界，開始扣分`);
+changed = true;
+}
+while (p.outNextDeductAt !== null && t >= p.outNextDeductAt) {
+deductOutOfBounds(room, p);
+p.outNextDeductAt += room.config.outOfBoundsTickMs;
+changed = true;
+}
+return changed;
+}
+
+function announce(room, text, extra) {
+const msg = {
+id: uid(), channel: 'all', type: 'system', fromName: '系統',
+text, at: now(), ...(extra || {}),
+};
+room.messages.push(msg);
+broadcast(room);
+return msg;
+}
+
+function publicPlayer(p) {
+return {
+id: p.id, name: p.name, isHost: p.isHost, role: p.role,
+score: totalScore(p), scores: p.scores,
+missionsDone: p.missionsDone, infections: p.infections,
+exposed:!!(p.exposedUntil && p.exposedUntil > now()),
+outOfBounds: p.outSince !== null,
+};
+}
+
+// Tailored state for one viewer (chat permissions, snapshot/exposure visibility).
+function stateFor(room, viewer) {
+const t = now();
+const players = [...room.players.values()];
+const canSeeChannel = ch =>
+ch === 'all' || room.status === 'ended' ||
+(ch === 'hunter' && viewer.role === 'hunter') ||
+(ch === 'runner' && viewer.role === 'runner');
+const mission = viewer.missionId
+? CHECKPOINTS.find(c => c.id === viewer.missionId): null;
+
+// Live exposed positions visible to viewer (opposing role only).
+const liveExposed = players
+.filter(p => p.id!== viewer.id && p.pos && p.exposedUntil && p.exposedUntil > t &&
+p.exposedTo === viewer.role)
+.map(p => ({ id: p.id, name: p.name, role: p.role, lat: p.pos.lat, lng: p.pos.lng,
+exposedUntil: p.exposedUntil}));
+
+// Latest ping snapshot, filtered to opposing role.
+let snapshot = null;
+if (room.snapshot && viewer.role) {
+snapshot = {
+at: room.snapshot.at,
+positions: room.snapshot.positions.filter(s => s.role!== viewer.role),
+};
+}
+
+return {
+code: room.code, status: room.status, durationMin: room.durationMin,
+startedAt: room.startedAt, endsAt: room.endsAt, serverNow: t,
+config: room.config, fast: room.fast,
+checkpoints: CHECKPOINTS, boundary: BOUNDARY,
+players: players.map(publicPlayer),
+aliveRunners: players.filter(p => p.role === 'runner').length,
+me: {
+id: viewer.id, name: viewer.name, isHost: viewer.isHost, role: viewer.role,
+score: totalScore(viewer), scores: viewer.scores,
+mission: mission? {...mission, deadline: viewer.missionDeadline}: null,
+exposedUntil: viewer.exposedUntil && viewer.exposedUntil > t? viewer.exposedUntil: null,
+hunterSince: viewer.hunterSince,
+outSince: viewer.outSince,
+outDeadline: viewer.outSince !== null && viewer.outNextDeductAt === null
+? viewer.outSince + room.config.outOfBoundsMs : null,
+outNextDeductAt: viewer.outNextDeductAt,
+outNextPenalty: viewer.outNextDeductAt !== null
+? outPenaltyForLevel(room, viewer.outLevel) : null,
+},
+liveExposed, snapshot,
+messages: room.messages.filter(m => canSeeChannel(m.channel)).slice(-200),
+ranking: room.status === 'ended'
+? players.map(p => ({...publicPlayer(p),
+hunterMinutes: p.hunterSince
+? Math.round(((room.endedAt || t) - p.hunterSince) / 60000 * 10) / 10: 0}))
+.sort((a, b) => b.score - a.score)
+: null,
+wipeout: room.wipeout || false,
+};
+}
+
+function sendSSE(res, event, data) {
+try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);} catch (_) {}
+}
+function broadcast(room) {
+for (const p of room.players.values()) {
+if (!p.clients.size) continue;
+const state = stateFor(room, p);
+for (const res of p.clients) sendSSE(res, 'state', state);
+}
+}
+
+function endGame(room, wipeout) {
+if (room.status === 'ended') return;
+room.status = 'ended';
+room.endedAt = now();
+room.wipeout =!!wipeout;
+if (wipeout) {
+for (const p of room.players.values()) {
+if (p.role === 'hunter' && p.hunterSince) {
+p.scores.wipeoutBonus = Math.round((room.endedAt - p.hunterSince) / 60000 * 5);
+}
+}
+announce(room, '所有逃跑者已被感染，獵人全滅獲勝！');
+} else {
+announce(room, '時間到！遊戲結束，依總分排名。');
+}
+broadcast(room);
+}
+
+function startGame(room) {
+const players = [...room.players.values()];
+const total = players.length;
+const hunterCount = total <= 9? 1: Math.ceil(total * 0.15);
+const shuffled = [...players].sort(() => crypto.randomInt(3) - 1);
+const t = now();
+room.status = 'playing';
+room.startedAt = t;
+room.endsAt = t + room.durationMin * 60 * 1000;
+room.nextPingAt = t + room.config.pingMs;
+shuffled.forEach((p, i) => {
+if (i < hunterCount) {
+p.role = 'hunter'; p.hunterSince = t; p.lastInfectionAt = t;
+} else {
+p.role = 'runner'; p.runnerSince = t; p.lastSurvivalAt = t;
+drawMission(room, p);
+}
+});
+announce(room, `遊戲開始！共 ${total} 人，初始獵人 ${hunterCount} 人。逃跑者開始跑任務！`);
+broadcast(room);
+}
+
+// 1-second game tick: mission timeouts, exposure end, hunter idle, ping, survival, end.
+setInterval(() => {
+const t = now();
+for (const room of rooms.values()) {
+if (room.status!== 'playing') continue;
+let changed = false;
+const cfg = room.config;
+
+if (t >= room.endsAt) { endGame(room, false); continue;}
+
+for (const p of room.players.values()) {
+if (evaluateBoundary(room, p, t)) changed = true;
+// Survival scoring
+if (p.role === 'runner' && p.lastSurvivalAt && t - p.lastSurvivalAt >= cfg.survivalMs) {
+const intervals = Math.floor((t - p.lastSurvivalAt) / cfg.survivalMs);
+p.scores.survival += intervals * 50;
+p.lastSurvivalAt += intervals * cfg.survivalMs;
+changed = true;
+}
+// Mission timeout -> expose live location to hunters, then next mission after exposure
+if (p.role === 'runner' && p.missionId && p.missionDeadline && t >= p.missionDeadline) {
+const cp = CHECKPOINTS.find(c => c.id === p.missionId);
+p.lastMissionId = p.missionId;
+p.missionId = null; p.missionDeadline = null;
+p.exposedUntil = t + cfg.exposeMs; p.exposedTo = 'hunter';
+announce(room, `${p.name} 任務失敗（${cp? cp.name: ''}），行蹤暴露中`);
+changed = true;
+}
+// Exposure ended -> runner draws next mission
+if (p.exposedUntil && t >= p.exposedUntil) {
+p.exposedUntil = null; p.exposedTo = null;
+if (p.role === 'runner' &&!p.missionId && room.status === 'playing') {
+drawMission(room, p);
+}
+changed = true;
+}
+// Hunter idle -> expose live location to runners
+if (p.role === 'hunter' && p.lastInfectionAt &&
+t - p.lastInfectionAt >= cfg.hunterIdleMs &&
+!(p.exposedUntil && p.exposedUntil > t)) {
+p.exposedUntil = t + cfg.exposeMs; p.exposedTo = 'runner';
+p.lastInfectionAt = t; // restart idle clock
+announce(room, `獵人 ${p.name} 太久沒有感染任何人，行蹤暴露中`);
+changed = true;
+}
+}
+
+// Ping snapshot
+if (t >= room.nextPingAt) {
+room.snapshot = {
+at: t,
+positions: [...room.players.values()]
+.filter(p => p.pos && p.role)
+.map(p => ({ id: p.id, name: p.name, role: p.role,
+lat: p.pos.lat, lng: p.pos.lng})),
+};
+const remaining = room.endsAt - t;
+room.nextPingAt = t + (remaining <= cfg.pingFastWindowMs? cfg.pingFastMs: cfg.pingMs);
+changed = true;
+}
+if (changed) broadcast(room);
+}
+}, 1000);
+
+// ---------- HTTP ----------
+function json(res, status, obj) {
+const body = JSON.stringify(obj);
+res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8'});
+res.end(body);
+}
+function readBody(req) {
+return new Promise((resolve, reject) => {
+const chunks = []; let size = 0;
+req.on('data', c => {
+size += c.length;
+if (size > 3 * 1024 * 1024) { reject(new Error('body too large')); req.destroy();}
+chunks.push(c);
+});
+req.on('end', () => {
+try { resolve(chunks.length? JSON.parse(Buffer.concat(chunks).toString()): {});}
+catch (e) { reject(e);}
+});
+req.on('error', reject);
+});
+}
+function authPlayer(room, token) {
+if (!room ||!token) return null;
+for (const p of room.players.values()) if (p.token === token) return p;
+return null;
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript',
+'.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
+'.svg': 'image/svg+xml', '.ico': 'image/x-icon'};
+
+const server = http.createServer(async (req, res) => {
+const url = new URL(req.url, 'http://localhost');
+const parts = url.pathname.split('/').filter(Boolean);
+try {
+// Static files
+if (req.method === 'GET' && parts[0]!== 'api') {
+const file = url.pathname === '/'? 'index.html': url.pathname.slice(1);
+const full = path.join(PUBLIC_DIR, file);
+if (!full.startsWith(PUBLIC_DIR) ||!fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+res.writeHead(404); return res.end('not found');
+}
+res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream'});
+return fs.createReadStream(full).pipe(res);
+}
+
+if (req.method === 'GET' && url.pathname === '/api/checkpoints') {
+return json(res, 200, { checkpoints: CHECKPOINTS});
+}
+
+// Reference photo for a checkpoint (used by runner's browser to compute dHash).
+// Only the runner who drew that mission needs it; they already see the target on the map.
+if (req.method === 'GET' && parts[0] === 'api' && parts[1] === 'references' && parts[2]) {
+const cp = CHECKPOINTS.find(c => c.id === parts[2]);
+const full = cp && referencePhotoPath(cp.id);
+if (!full) return json(res, 404, { error: '此任務點尚無參考照片' });
+const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.png': 'image/png', '.webp': 'image/webp' };
+res.writeHead(200, { 'Content-Type': types[path.extname(full).toLowerCase()] || 'image/jpeg',
+  'Cache-Control': 'private, max-age=3600' });
+return fs.createReadStream(full).pipe(res);
+}
+
+// Create room
+if (req.method === 'POST' && url.pathname === '/api/rooms') {
+const body = await readBody(req);
+const fast =!!(body.fast || url.searchParams.get('fast') === '1');
+const durationMin = [60, 90].includes(body.durationMin)
+? body.durationMin
+: (fast && Number(body.durationMin) > 0? Number(body.durationMin): 60);
+const room = {
+code: randCode(), status: 'lobby', durationMin, fast,
+config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.config || {})};
+cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
+  Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
+return cfg; })(),
+players: new Map(), messages: [], snapshot: null,
+startedAt: null, endsAt: null, endedAt: null, nextPingAt: null, wipeout: false,
+createdAt: now(),
+};
+const host = makePlayer(body.name, true);
+room.players.set(host.id, host);
+rooms.set(room.code, room);
+return json(res, 201, { code: room.code, playerId: host.id, token: host.token,
+state: stateFor(room, host)});
+}
+
+// Room-scoped routes: /api/rooms/:code/...
+if (parts[0] === 'api' && parts[1] === 'rooms' && parts[2]) {
+const room = rooms.get(parts[2].toUpperCase());
+if (!room) return json(res, 404, { error: '找不到房間，請確認邀請碼'});
+const sub = parts[3];
+
+if (req.method === 'POST' && sub === 'join') {
+const body = await readBody(req);
+// Reconnect with existing token
+const existing = authPlayer(room, body.token);
+if (existing) {
+return json(res, 200, { code: room.code, playerId: existing.id,
+token: existing.token, state: stateFor(room, existing)});
+}
+if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始，無法加入'});
+if (!body.name ||!String(body.name).trim()) return json(res, 400, { error: '請輸入名字'});
+const player = makePlayer(body.name, false);
+room.players.set(player.id, player);
+announce(room, `${player.name} 加入了房間`);
+return json(res, 201, { code: room.code, playerId: player.id, token: player.token,
+state: stateFor(room, player)});
+}
+
+if (req.method === 'GET' && sub === 'state') {
+const player = authPlayer(room, url.searchParams.get('token'));
+if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+return json(res, 200, { state: stateFor(room, player)});
+}
+
+if (req.method === 'GET' && sub === 'events') {
+const player = authPlayer(room, url.searchParams.get('token'));
+if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+res.writeHead(200, {
+'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',
+Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
+});
+player.clients.add(res);
+sendSSE(res, 'state', stateFor(room, player));
+const heartbeat = setInterval(() => { try { res.write(': ping\n\n');} catch (_) {}}, 25000);
+req.on('close', () => { clearInterval(heartbeat); player.clients.delete(res);});
+return;
+}
+
+if (req.method === 'POST' && sub === 'start') {
+const body = await readBody(req);
+const player = authPlayer(room, body.token);
+if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+if (!player.isHost) return json(res, 403, { error: '只有房主可以開始遊戲'});
+if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始'});
+if (room.players.size < 2) return json(res, 400, { error: '至少需要 2 位玩家'});
+startGame(room);
+return json(res, 200, { state: stateFor(room, player)});
+}
+
+if (req.method === 'POST' && sub === 'action') {
+const body = await readBody(req);
+const player = authPlayer(room, body.token);
+if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+const t = now();
+
+switch (body.type) {
+case 'position': {
+const { lat, lng} = body;
+if (typeof lat!== 'number' || typeof lng!== 'number') {
+return json(res, 400, { error: '座標格式錯誤'});
+}
+player.pos = { lat, lng}; player.posAt = t;
+const boundaryChanged = evaluateBoundary(room, player, t);
+// Push live position to opponents while exposed (throttled by client);
+// also push out-of-bounds warning start/clear immediately.
+if (boundaryChanged || (player.exposedUntil && player.exposedUntil > t)) broadcast(room);
+return json(res, 200, { ok: true});
+}
+case 'checkin': {
+if (room.status!== 'playing' || player.role!== 'runner' ||!player.missionId) {
+return json(res, 409, { error: '目前沒有可打卡的任務'});
+}
+const cp = CHECKPOINTS.find(c => c.id === player.missionId);
+let photo = null, similarity = null;
+if (!body.simulate) {
+// 正式打卡：GPS 40 公尺內 + 遊戲內相機即時拍照（前端不允許相簿上傳）
+if (!player.pos) return json(res, 400, { error: '尚未取得定位'});
+const d = haversineM(player.pos, cp);
+if (d > room.config.checkinRadiusM) {
+return json(res, 400, { error: `距離任務點還有 ${Math.round(d)} 公尺，未進入打卡範圍`});
+}
+if (!body.photo || typeof body.photo!== 'string') {
+return json(res, 400, { error: '打卡需要用遊戲內相機拍一張照片'});
+}
+photo = body.photo.replace(/^data:image\/[a-z]+;base64,/, '');
+if (photo.length < 100 || photo.length > 1_500_000 ||
+!/^[A-Za-z0-9+/=\s]+$/.test(photo)) {
+return json(res, 400, { error: '照片格式錯誤或過大，請重拍'});
+}
+// 有參考照片時驗證 dHash 相似度（前端計算、伺服器依門檻判定）
+if (referencePhotoPath(cp.id)) {
+similarity = Number(body.similarity);
+const threshold = room.config.photoSimilarityThreshold;
+if (!Number.isFinite(similarity)) {
+return json(res, 400, { error: '照片相似度計算失敗，請重拍', threshold });
+}
+if (similarity < threshold) {
+return json(res, 400, {
+error: `照片相似度 ${Math.round(similarity * 100)}%，需要至少 ${Math.round(threshold * 100)}%。換個角度、朝地標再拍一次`,
+similarity, threshold });
+}
+}
+}
+player.scores.mission += 100;
+player.missionsDone += 1;
+player.lastMissionId = cp.id;
+// 公布只給名字與打卡照片，不透露任務點名稱，獵人自行從照片背景判斷位置
+announce(room, `${player.name} 完成打卡`,
+photo? { photo, photoMime: 'image/jpeg'}: null);
+drawMission(room, player);
+broadcast(room);
+return json(res, 200, { ok: true, similarity, state: stateFor(room, player)});
+}
+case 'infect': {
+if (room.status!== 'playing' || player.role!== 'runner') {
+return json(res, 409, { error: '只有逃跑者可以被感染'});
+}
+let catcher = null;
+if (body.catcherId) {
+catcher = room.players.get(body.catcherId);
+if (!catcher || catcher.role!== 'hunter') {
+return json(res, 400, { error: '指定的獵人不存在'});
+}
+}
+player.role = 'hunter';
+player.hunterSince = t; player.lastInfectionAt = t;
+player.missionId = null; player.missionDeadline = null;
+player.exposedUntil = null; player.exposedTo = null;
+if (catcher) { catcher.scores.infection += 200; catcher.infections += 1; catcher.lastInfectionAt = t;}
+const alive = [...room.players.values()].filter(p => p.role === 'runner').length;
+announce(room, `${player.name} 已被感染，剩餘存活者 ${alive} 人`);
+if (alive === 0) endGame(room, true); else broadcast(room);
+return json(res, 200, { ok: true, state: stateFor(room, player)});
+}
+case 'chat': {
+const channel = body.channel;
+if (!['all', 'hunter', 'runner'].includes(channel)) {
+return json(res, 400, { error: '頻道錯誤'});
+}
+if (channel === 'hunter' && player.role!== 'hunter') {
+return json(res, 403, { error: '只有獵人可以在獵人頻道發言'});
+}
+if (channel === 'runner' && player.role!== 'runner') {
+return json(res, 403, { error: '只有逃跑者可以在逃跑者頻道發言'});
+}
+const isVoice = body.kind === 'voice';
+if (isVoice) {
+if (!body.audio || typeof body.audio!== 'string' || body.audio.length > 2_000_000) {
+return json(res, 400, { error: '語音訊息過大或格式錯誤'});
+}
+} else if (!body.text ||!String(body.text).trim()) {
+return json(res, 400, { error: '訊息不可為空'});
+}
+room.messages.push({
+id: uid(), channel, type: isVoice? 'voice': 'text',
+fromId: player.id, fromName: player.name, role: player.role,
+text: isVoice? '': String(body.text).slice(0, 500),
+audio: isVoice? body.audio: undefined,
+mime: isVoice? String(body.mime || 'audio/webm'): undefined,
+durationSec: isVoice? Math.min(15, Number(body.durationSec) || 0): undefined,
+at: t,
+});
+if (room.messages.length > 500) room.messages = room.messages.slice(-500);
+broadcast(room);
+return json(res, 200, { ok: true});
+}
+default:
+return json(res, 400, { error: '未知的 action type'});
+}
+}
+}
+return json(res, 404, { error: 'not found'});
+} catch (e) {
+return json(res, 500, { error: String(e && e.message || e)});
+}
+});
+
+if (require.main === module) {
+server.listen(PORT, () => {
+console.log(`台大校園感染躲貓貓 server listening on http://localhost:${PORT}`);
+});
+}
+module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon };
