@@ -97,7 +97,7 @@
              style="text-transform:uppercase; letter-spacing:4px; font-size:22px; text-align:center">
       <button id="joinBtn" class="secondary" style="width:100%">加入</button>
     </div>
-    <p class="muted">規則：感染模式、10 個任務點隨機抽、10 分鐘限時打卡；
+    <p class="muted">規則：感染模式、12 個任務點隨機抽、5 分鐘限時打卡；
       任務失敗即時行蹤暴露 60 秒；打卡需到點後用遊戲內相機拍照，公布只有名字與照片（不公布地點），感染全體公布。不可離開校園範圍（地圖紅色虛線邊界），連續在界外 20 秒判定出界，之後每 10 秒遞增扣分（10、20、40、80、160，之後每次 200），返回界內才停止。
       玩的時候請保持螢幕亮著、開啟定位，建議帶行動電源。</p>
   </section>
@@ -125,8 +125,9 @@
     <div id="exposeBanner"></div>
     <div id="oobBanner"></div>
     <div class="card" id="missionCard">
-      <div class="muted">目前任務（10 分鐘內到達打卡）</div>
+      <div class="muted">目前任務（5 分鐘內到達打卡）</div>
       <div style="font-size:24px;font-weight:900" id="missionName">-</div>
+      <div class="muted" id="missionGuide"></div>
       <div class="muted" id="missionInfo"></div>
       <div style="height:8px"></div>
       <button id="checkinBtn" style="width:100%">📸 到達，拍照打卡</button>
@@ -431,6 +432,7 @@ function render(s) {
 
     if (s.me.mission) {
       $('missionName').textContent = '📍 ' + s.me.mission.name;
+      $('missionGuide').textContent = s.me.mission.photoGuide ? '📸 ' + s.me.mission.photoGuide : '';
       if (map) {
         if (missionMarker) missionMarker.setLatLng([s.me.mission.lat, s.me.mission.lng]);
         else missionMarker = L.marker([s.me.mission.lat, s.me.mission.lng]).addTo(map);
@@ -740,5 +742,6 @@ voiceBtn.addEventListener('pointerleave', stopRec);
   }
 })();
 </script>
+<p style="text-align:center"><a href="/boundary-editor.html" style="color:#888;font-size:13px">邊界編輯</a></p>
 </body>
 </html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>邊界編輯 — 台大校園感染躲貓貓</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body{font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+    margin:0;background:#111;color:#eee}
+  header{padding:12px 16px}
+  h1{font-size:20px;margin:0 0 6px}
+  p{margin:4px 0;color:#bbb;font-size:14px;line-height:1.6}
+  #map{height:60vh;width:100%}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px}
+  button{background:#2e7d32;color:#fff;border:0;border-radius:8px;
+    padding:12px 18px;font-size:16px;cursor:pointer}
+  button.secondary{background:#444}
+  button:disabled{opacity:.4}
+  textarea{width:calc(100% - 32px);margin:0 16px 16px;height:140px;
+    background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:8px;
+    padding:10px;font-family:monospace;font-size:13px;box-sizing:border-box}
+  #status{padding:0 16px;color:#9ccc65;font-size:14px}
+  .cp-label{background:#ffb300;color:#111;border-radius:50%;width:22px;height:22px;
+    line-height:22px;text-align:center;font-weight:700;font-size:13px;
+    border:2px solid #111;box-shadow:0 1px 4px rgba(0,0,0,.6)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🗺 邊界編輯</h1>
+  <p>紅色虛線是目前的遊戲邊界。沿著你想要的新邊界（建議訂在周邊馬路的對側，
+     當 GPS 偏移的緩衝），依序在地圖上點一圈，藍色多邊形會即時預覽。</p>
+  <p>點完按「完成」，把產生的座標複製起來傳給乖乖，就會換進遊戲重新部署。</p>
+</header>
+<div id="map"></div>
+<div class="bar">
+  <button id="undoBtn" class="secondary">↩ 復原上一點</button>
+  <button id="clearBtn" class="secondary">清除重畫</button>
+  <button id="doneBtn">✅ 完成，產生座標</button>
+  <button id="copyBtn" class="secondary">📋 複製座標</button>
+  <button id="toggleCpBtn" class="secondary">📍 隱藏任務點</button>
+</div>
+<div id="status">已點 0 個點（至少需要 3 個點才能圍成範圍）</div>
+<textarea id="output" placeholder="按「完成」後，座標 JSON 會出現在這裡" readonly></textarea>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+'use strict';
+var points = [];           // [{lat,lng}, ...] user-drawn vertices
+var markers = [];
+var preview = null;
+var cpLayer = L.layerGroup();
+var cpVisible = true;
+
+var map = L.map('map').setView([25.0173, 121.5398], 15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+// Show current boundary from server.
+fetch('/api/checkpoints').then(function (r) { return r.json(); }).then(function (d) {
+  if (d.boundary && d.boundary.length) {
+    L.polygon(d.boundary.map(function (p) { return [p.lat, p.lng]; }), {
+      color: 'red', dashArray: '6 6', fillOpacity: 0.05
+    }).addTo(map).bindTooltip('目前邊界');
+  }
+  if (d.checkpoints) {
+    d.checkpoints.forEach(function (c, i) {
+      var icon = L.divIcon({ className: '', html: '<div class="cp-label">' + (i + 1) + '</div>',
+        iconSize: [22, 22], iconAnchor: [11, 11] });
+      var m = L.marker([c.lat, c.lng], { icon: icon })
+        .bindTooltip((i + 1) + '. ' + c.name, { direction: 'top', offset: [0, -12] })
+        .bindPopup('<b>' + (i + 1) + '. ' + c.name + '</b>' +
+          (c.photoGuide ? '<br>📸 ' + c.photoGuide : ''));
+      cpLayer.addLayer(m);
+    });
+    cpLayer.addTo(map);
+  }
+}).catch(function () { /* offline: editor still works */ });
+
+function redraw() {
+  markers.forEach(function (m) { map.removeLayer(m); });
+  markers = points.map(function (p, i) {
+    return L.circleMarker([p.lat, p.lng], { radius: 6, color: '#42a5f5' })
+      .addTo(map).bindTooltip(String(i + 1), { permanent: true, direction: 'top' });
+  });
+  if (preview) { map.removeLayer(preview); preview = null; }
+  if (points.length >= 2) {
+    preview = L.polygon(points.map(function (p) { return [p.lat, p.lng]; }), {
+      color: '#42a5f5', fillOpacity: 0.15
+    }).addTo(map);
+  }
+  document.getElementById('status').textContent =
+    '已點 ' + points.length + ' 個點' +
+    (points.length < 3 ? '（至少需要 3 個點才能圍成範圍）' : '，可以按「完成」了');
+  document.getElementById('undoBtn').disabled = points.length === 0;
+  document.getElementById('doneBtn').disabled = points.length < 3;
+}
+
+map.on('click', function (e) {
+  points.push({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) });
+  redraw();
+});
+
+document.getElementById('undoBtn').onclick = function () { points.pop(); redraw(); };
+document.getElementById('clearBtn').onclick = function () {
+  points = []; document.getElementById('output').value = ''; redraw();
+};
+document.getElementById('doneBtn').onclick = function () {
+  document.getElementById('output').value = JSON.stringify(points, null, 2);
+  document.getElementById('status').textContent =
+    '✅ 座標已產生（' + points.length + ' 個點），按「複製座標」後傳給乖乖即可。';
+};
+document.getElementById('copyBtn').onclick = function () {
+  var out = document.getElementById('output');
+  if (!out.value) { alert('請先按「完成，產生座標」'); return; }
+  out.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out.value).then(function () {
+      document.getElementById('status').textContent = '📋 已複製，貼給乖乖就可以了。';
+    }, function () { document.execCommand('copy'); });
+  } else {
+    document.execCommand('copy');
+    document.getElementById('status').textContent = '📋 已複製，貼給乖乖就可以了。';
+  }
+};
+document.getElementById('toggleCpBtn').onclick = function () {
+  cpVisible = !cpVisible;
+  if (cpVisible) { cpLayer.addTo(map); this.textContent = '📍 隱藏任務點'; }
+  else { map.removeLayer(cpLayer); this.textContent = '📍 顯示任務點'; }
+};
+redraw();
+</script>
+</body>
+</html>
