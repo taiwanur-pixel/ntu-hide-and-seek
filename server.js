@@ -193,9 +193,9 @@ p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonu
 // Distance-weighted mission draw (user decision 2026-12-17): weight decays
 // nonlinearly (Gaussian) with distance from the player's CURRENT GPS
 // position, so far checkpoints are very unlikely but never impossible —
-// no hard distance cap ("抽到算運氣不好"). w(d) = exp(-(d/300)^2):
-// 200m→0.64, 500m→0.062, 800m→0.00082, 1100m→1.4e-6.
-const missionWeight = d => Math.exp(-((d / 300) ** 2));
+// no hard distance cap ("抽到算運氣不好"). w(d) = exp(-(d/450)^2):
+// 200m→0.82, 500m→0.29, 800m→0.042, 1000m→0.0072, 1100m→0.0025.
+const missionWeight = d => Math.exp(-((d / 450) ** 2));
 
 function weightedPick(candidates, pos, rand = Math.random) {
 const hasPos = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lng);
