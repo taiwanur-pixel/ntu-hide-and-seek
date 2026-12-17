@@ -121,7 +121,9 @@ const DEFAULT_CONFIG = {
 hideMs: 2 * 60 * 1000, // 開局躲藏期 2 分鐘：逃跑者先散開，獵人不能感染
 missionMs: 5 * 60 * 1000, // 任務限時 5 分鐘
 exposeMs: 60 * 1000, // 行蹤暴露 60 秒
-survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50
+survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50（只計在線時間）
+offlineMs: 60 * 1000, // 60 秒無活動（且無 SSE 連線）標示離線
+offlineKickMs: 10 * 60 * 1000, // 連續離線 10 分鐘自動移出
 checkinRadiusM: 40,
 photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
 outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
@@ -136,6 +138,8 @@ hideMs: 10 * 1000, // 快速測試：躲藏期縮短為 10 秒
 missionMs: 60 * 1000,
 exposeMs: 15 * 1000,
 survivalMs: 30 * 1000,
+offlineMs: 60 * 1000, // 快速測試不縮短離線判定（測試以 config 覆寫）
+offlineKickMs: 10 * 60 * 1000,
 checkinRadiusM: 40,
 photoSimilarityThreshold: 0.5,
 outOfBoundsMs: 5 * 1000,
@@ -174,7 +178,9 @@ pos: null, posAt: null,
 missionId: null, missionDeadline: null, lastMissionId: null,
 exposedUntil: null, exposedTo: null, // 'hunter' | 'runner'
 hunterSnapshot: null, // 打卡成功獎勵：{ at, hunters: [{id,name,lat,lng}] }，只有本人看得到
-hunterSince: null, runnerSince: null, lastSurvivalAt: null,
+hunterSince: null, runnerSince: null,
+lastActivityAt: now(), offline: false, offlineAtEnd: false,
+survivalOnlineMs: 0, survivalCreditedIntervals: 0, survivalLastAccountedAt: null,
 scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, survivorBonus: 0, penalty: 0},
 outSince: null, outLevel: 0, outNextDeductAt: null, // 出界計時／遞增扣分階級／下次扣分時間
 missionsDone: 0, infections: 0,
@@ -184,6 +190,68 @@ clients: new Set(), // SSE responses
 const totalScore = p => Math.max(0,
 p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonus + (p.scores.survivorBonus || 0)
 - (p.scores.penalty || 0));
+
+// Offline handling (user decisions 2026-12-17): a player is offline when
+// they have no SSE connection AND no activity (position/heartbeat/action/
+// state fetch/reconnect) for config.offlineMs (default 60s). The player
+// list shows 離線 to everyone. An offline runner still counts as alive
+// during the game, but survival points accrue only for online time:
+// accrual runs until lastActivityAt + offlineMs (the grace threshold),
+// then stops until they reconnect. At time-end an offline runner is in
+// the ranking but is NOT a survivor (no +300); if every remaining runner
+// is offline, hunters get the wipeout bonus as if wipeout (no infection
+// 500 for the offline runner). Continuous offline for config.offlineKickMs
+// (default 10 min) auto-removes the player; reconnecting within that
+// window preserves identity and score.
+function isOffline(room, p, t = now()) {
+return p.clients.size === 0 && t - p.lastActivityAt > room.config.offlineMs;
+}
+function displayOffline(room, p, t = now()) {
+return room.status === 'ended' ? !!p.offlineAtEnd : isOffline(room, p, t);
+}
+function accountSurvival(room, p, t = now()) {
+if (p.role !== 'runner' || !p.survivalLastAccountedAt) return false;
+const onlineEnd = p.clients.size ? t
+: Math.min(t, p.lastActivityAt + room.config.offlineMs);
+let changed = false;
+if (onlineEnd > p.survivalLastAccountedAt) {
+p.survivalOnlineMs += onlineEnd - p.survivalLastAccountedAt;
+p.survivalLastAccountedAt = onlineEnd;
+changed = true;
+}
+const intervals = Math.floor(p.survivalOnlineMs / room.config.survivalMs);
+if (intervals > p.survivalCreditedIntervals) {
+p.scores.survival += (intervals - p.survivalCreditedIntervals) * 50;
+p.survivalCreditedIntervals = intervals;
+changed = true;
+}
+return changed;
+}
+function touchPlayer(room, p, t = now()) {
+const wasOffline = p.offline || isOffline(room, p, t);
+accountSurvival(room, p, t);
+// Skip the offline gap: accrual resumes from the reconnect moment.
+if (p.role === 'runner' && p.survivalLastAccountedAt &&
+p.survivalLastAccountedAt < t) p.survivalLastAccountedAt = t;
+p.lastActivityAt = t;
+p.offline = false;
+if (wasOffline && room.status === 'playing') announce(room, `${p.name} 已重新連線`);
+return wasOffline;
+}
+function removePlayer(room, target, message) {
+room.players.delete(target.id);
+for (const client of target.clients) {
+sendSSE(client, 'kicked', { message });
+try { client.end(); } catch (_) {}
+}
+target.clients.clear();
+let promoted = null;
+if (target.isHost && room.players.size) {
+promoted = [...room.players.values()][0];
+promoted.isHost = true;
+}
+return promoted;
+}
 
 // Distance-weighted mission draw (user decision 2026-12-17): weight decays
 // nonlinearly (Gaussian) with distance from the player's CURRENT GPS
@@ -281,9 +349,10 @@ broadcast(room);
 return msg;
 }
 
-function publicPlayer(p) {
+function publicPlayer(room, p, t = now()) {
 return {
 id: p.id, name: p.name, isHost: p.isHost, role: p.role,
+offline: displayOffline(room, p, t),
 score: totalScore(p), scores: p.scores,
 missionsDone: p.missionsDone, infections: p.infections,
 exposed:!!(p.exposedUntil && p.exposedUntil > now()),
@@ -316,11 +385,12 @@ hideEndsAt: room.hideEndsAt || null,
 startedAt: room.startedAt, endsAt: room.endsAt, serverNow: t,
 config: room.config, fast: room.fast,
 checkpoints: CHECKPOINTS, boundary: BOUNDARY,
-players: players.map(publicPlayer),
+players: players.map(p => publicPlayer(room, p, t)),
 aliveRunners: players.filter(p => p.role === 'runner').length,
 me: {
 id: viewer.id, name: viewer.name, isHost: viewer.isHost, role: viewer.role,
 score: totalScore(viewer), scores: viewer.scores,
+offline: displayOffline(room, viewer, t),
 mission: mission? {...mission, deadline: viewer.missionDeadline,
 referenceUrl: referencePhotoUrl(mission.id)}: null,
 exposedUntil: viewer.exposedUntil && viewer.exposedUntil > t? viewer.exposedUntil: null,
@@ -338,7 +408,7 @@ outNextPenalty: viewer.outNextDeductAt !== null
 liveExposed,
 messages: room.messages.filter(m => canSeeChannel(m.channel)).slice(-200),
 ranking: room.status === 'ended'
-? players.map(p => ({...publicPlayer(p),
+? players.map(p => ({...publicPlayer(room, p, t),
 hunterMinutes: p.hunterSince
 ? Math.round(((room.endedAt || t) - p.hunterSince) / 60000 * 10) / 10: 0}))
 .sort((a, b) => b.score - a.score)
@@ -362,33 +432,55 @@ function endGame(room, wipeout, reason) {
 if (room.status === 'ended') return;
 room.status = 'ended';
 room.endedAt = now();
-for (const p of room.players.values()) p.hunterSnapshot = null;
-room.wipeout =!!wipeout;
-if (!wipeout && (!reason || reason === 'time')) {
-// Survivor bonus (user decision 2026-12-17): each runner still alive
-// when game time ends gets +300. No bonus on wipeout, host early end,
-// or all runners leaving/kicked.
 for (const p of room.players.values()) {
-if (p.role === 'runner') p.scores.survivorBonus = 300;
+p.hunterSnapshot = null;
+accountSurvival(room, p, room.endedAt);
+p.offlineAtEnd = isOffline(room, p, room.endedAt);
+p.offline = p.offlineAtEnd;
+}
+const timeEnd = !wipeout && (!reason || reason === 'time');
+let offlineWipeout = false;
+let anyOfflineRunner = false;
+if (timeEnd) {
+// Survivor bonus (user decision 2026-12-17): each runner still alive AND
+// online when game time ends gets +300. A runner offline at the end is
+// in the ranking but is not a survivor (no bonus); if every remaining
+// runner is offline, hunters get the wipeout bonus as if wipeout.
+const runners = [...room.players.values()].filter(p => p.role === 'runner');
+const onlineSurvivors = runners.filter(p => !p.offlineAtEnd);
+anyOfflineRunner = runners.some(p => p.offlineAtEnd);
+if (runners.length && onlineSurvivors.length === 0) {
+offlineWipeout = true;
+wipeout = true;
+} else {
+for (const p of onlineSurvivors) p.scores.survivorBonus = 300;
 }
 }
+room.wipeout = !!wipeout;
 if (wipeout) {
 for (const p of room.players.values()) {
 if (p.role === 'hunter' && p.hunterSince) {
 p.scores.wipeoutBonus = Math.round((room.endedAt - p.hunterSince) / 60000 * 5);
 }
 }
+if (offlineWipeout) {
+announce(room, '時間到！剩餘逃跑者都在離線，不算存活者，獵人全滅獲勝！');
+} else if (reason === 'offline') {
+announce(room, '剩餘逃跑者離線過久已被移出，獵人全滅獲勝！');
+} else {
 announce(room, '所有逃跑者已被感染，獵人全滅獲勝！');
+}
 } else if (reason === 'host') {
 announce(room, '房主提前結束遊戲，依總分排名。');
 } else if (reason === 'noRunners') {
 announce(room, '所有逃跑者已離場，遊戲結束，依總分排名。');
+} else if (anyOfflineRunner) {
+announce(room, '時間到！遊戲結束，在線存活逃跑者各 +300 分（離線者列入排名但不算存活者），依總分排名。');
 } else {
 announce(room, '時間到！遊戲結束，存活逃跑者各 +300 分，依總分排名。');
 }
 broadcast(room);
 }
-
 function startGame(room) {
 const players = [...room.players.values()];
 const total = players.length;
@@ -404,7 +496,9 @@ shuffled.forEach((p, i) => {
 if (i < hunterCount) {
 p.role = 'hunter'; p.hunterSince = room.huntStarted ? t : null;
 } else {
-p.role = 'runner'; p.runnerSince = t; p.lastSurvivalAt = t;
+p.role = 'runner'; p.runnerSince = t;
+p.survivalOnlineMs = 0; p.survivalCreditedIntervals = 0;
+p.survivalLastAccountedAt = t;
 // First mission is assigned only when hunting begins, so the opening
 // hide phase is purely for runners to scatter and hide.
 if (room.huntStarted) drawMission(room, p);
@@ -430,26 +524,56 @@ announce(room, '躲藏期結束，獵人出發！逃跑者開始跑任務！');
 broadcast(room);
 }
 
-// 1-second game tick: mission timeouts, exposure end, survival, end.
+// 1-second game tick: offline marking/auto-kick, survival (online time
+// only), mission timeouts, exposure end, game end.
 setInterval(() => {
 const t = now();
-for (const room of rooms.values()) {
-if (room.status!== 'playing') continue;
-let changed = false;
+for (const room of [...rooms.values()]) {
+if (room.status === 'ended') continue;
 const cfg = room.config;
+// Time end takes precedence over auto-kick so a runner offline at the
+// end is still included in the ranking (just not a survivor).
+if (room.status === 'playing' && t >= room.endsAt) { endGame(room, false); continue; }
+let changed = false;
 
-if (t >= room.endsAt) { endGame(room, false); continue;}
+// Offline transitions + continuous-offline auto-kick (10 min default).
+const toKick = [];
+for (const p of room.players.values()) {
+if (accountSurvival(room, p, t)) changed = true;
+const off = isOffline(room, p, t);
+if (off !== p.offline) {
+p.offline = off;
+changed = true;
+if (off && room.status === 'playing') announce(room, `${p.name} 已離線`);
+}
+if (p.clients.size === 0 && t - p.lastActivityAt >= cfg.offlineKickMs) toKick.push(p);
+}
+const kickLabel = cfg.offlineKickMs >= 60000
+? `${Math.round(cfg.offlineKickMs / 60000)} 分鐘`
+: `${Math.round(cfg.offlineKickMs / 1000)} 秒`;
+for (const target of toKick) {
+const promoted = removePlayer(room, target, `你離線滿 ${kickLabel}，已被移出遊戲`);
+announce(room, `${target.name} 離線滿 ${kickLabel}，已被移出遊戲`);
+if (promoted) announce(room, `${promoted.name} 成為新房主`);
+changed = true;
+}
+if (toKick.length) {
+if (room.players.size === 0) { rooms.delete(room.code); continue; }
+if (room.status === 'playing' &&
+![...room.players.values()].some(p => p.role === 'runner')) {
+// Last runner auto-removed for being offline: hunters are not denied
+// the wipeout bonus because of a disconnect (no infection 500 though).
+if (room.huntStarted) endGame(room, true, 'offline');
+else endGame(room, false, 'noRunners');
+continue;
+}
+}
+if (room.status !== 'playing') { if (changed) broadcast(room); continue; }
+
 if (!room.huntStarted && t >= room.hideEndsAt) beginHunt(room, t);
 
 for (const p of room.players.values()) {
 if (evaluateBoundary(room, p, t)) changed = true;
-// Survival scoring
-if (p.role === 'runner' && p.lastSurvivalAt && t - p.lastSurvivalAt >= cfg.survivalMs) {
-const intervals = Math.floor((t - p.lastSurvivalAt) / cfg.survivalMs);
-p.scores.survival += intervals * 50;
-p.lastSurvivalAt += intervals * cfg.survivalMs;
-changed = true;
-}
 // Mission timeout -> expose live location to hunters, then next mission after exposure
 if (p.role === 'runner' && p.missionId && p.missionDeadline && t >= p.missionDeadline) {
 const cp = CHECKPOINTS.find(c => c.id === p.missionId);
@@ -462,7 +586,7 @@ changed = true;
 // Exposure ended -> runner draws next mission
 if (p.exposedUntil && t >= p.exposedUntil) {
 p.exposedUntil = null; p.exposedTo = null;
-if (p.role === 'runner' &&!p.missionId && room.status === 'playing') {
+if (p.role === 'runner' && !p.missionId && room.status === 'playing') {
 drawMission(room, p);
 }
 changed = true;
@@ -549,6 +673,9 @@ code: randCode(), status: 'lobby', durationMin, fast,
 config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.config || {})};
 cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
   Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
+for (const k of ['offlineMs', 'offlineKickMs']) {
+cfg[k] = Number(cfg[k]) > 0 ? Number(cfg[k]) : DEFAULT_CONFIG[k];
+}
 return cfg; })(),
 players: new Map(), messages: [],
 startedAt: null, hideEndsAt: null, huntStarted: false, endsAt: null, endedAt: null, wipeout: false,
@@ -572,6 +699,7 @@ const body = await readBody(req);
 // Reconnect with existing token
 const existing = authPlayer(room, body.token);
 if (existing) {
+touchPlayer(room, existing); // reconnect within kick window: identity/score preserved
 return json(res, 200, { code: room.code, playerId: existing.id,
 token: existing.token, state: stateFor(room, existing)});
 }
@@ -587,6 +715,7 @@ state: stateFor(room, player)});
 if (req.method === 'GET' && sub === 'state') {
 const player = authPlayer(room, url.searchParams.get('token'));
 if (!player) return json(res, 401, { error: '無效的玩家憑證'});
+touchPlayer(room, player);
 return json(res, 200, { state: stateFor(room, player)});
 }
 
@@ -597,10 +726,20 @@ res.writeHead(200, {
 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',
 Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
 });
+touchPlayer(room, player);
 player.clients.add(res);
 sendSSE(res, 'state', stateFor(room, player));
 const heartbeat = setInterval(() => { try { res.write(': ping\n\n');} catch (_) {}}, 25000);
-req.on('close', () => { clearInterval(heartbeat); player.clients.delete(res);});
+req.on('close', () => {
+clearInterval(heartbeat);
+player.clients.delete(res);
+if (player.clients.size === 0) {
+// Offline grace (offlineMs) runs from disconnect; survival accrual
+// stops after that until reconnect.
+accountSurvival(room, player, now());
+player.lastActivityAt = Math.max(player.lastActivityAt, now());
+}
+});
 return;
 }
 
@@ -611,6 +750,7 @@ if (!player) return json(res, 401, { error: '無效的玩家憑證'});
 if (!player.isHost) return json(res, 403, { error: '只有房主可以開始遊戲'});
 if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始'});
 if (room.players.size < 2) return json(res, 400, { error: '至少需要 2 位玩家'});
+touchPlayer(room, player);
 startGame(room);
 return json(res, 200, { state: stateFor(room, player)});
 }
@@ -620,8 +760,12 @@ const body = await readBody(req);
 const player = authPlayer(room, body.token);
 if (!player) return json(res, 401, { error: '無效的玩家憑證'});
 const t = now();
+touchPlayer(room, player, t);
 
 switch (body.type) {
+case 'heartbeat': {
+return json(res, 200, { ok: true });
+}
 case 'position': {
 const { lat, lng} = body;
 if (typeof lat!== 'number' || typeof lng!== 'number') {
@@ -721,6 +865,8 @@ return json(res, 400, { error: '指定的獵人不存在'});
 sharers = [catcher];
 }
 const share = splitShare(sharers.length);
+accountSurvival(room, player, t);
+player.survivalLastAccountedAt = null;
 player.role = 'hunter';
 player.hunterSince = t;
 player.missionId = null; player.missionDeadline = null;
