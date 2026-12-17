@@ -685,7 +685,7 @@ player.role = 'hunter';
 player.hunterSince = t; player.lastInfectionAt = t;
 player.missionId = null; player.missionDeadline = null;
 player.exposedUntil = null; player.exposedTo = null;
-if (catcher) { catcher.scores.infection += 200; catcher.infections += 1; catcher.lastInfectionAt = t;}
+if (catcher) { catcher.scores.infection += 500; catcher.infections += 1; catcher.lastInfectionAt = t;}
 const alive = [...room.players.values()].filter(p => p.role === 'runner').length;
 announce(room, `${player.name} 已被感染，剩餘存活者 ${alive} 人`);
 if (alive === 0) endGame(room, true); else broadcast(room);
