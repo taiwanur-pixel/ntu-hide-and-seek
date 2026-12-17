@@ -42,7 +42,7 @@ const CHECKPOINTS = [
 { id: 'women9', name: '女九餐廳', lat: 25.01953, lng: 121.53948, photoGuide: '拍到女九餐廳正面或招牌／入口'},
 { id: 'women1', name: '大一女（女生第一宿舍）', lat: 25.01503, lng: 121.53487, photoGuide: '拍到宿舍建築正面、入口或招牌'},
 { id: 'greenhouse', name: '綠色小屋', lat: 25.01556, lng: 121.53585, photoGuide: '拍到綠色小屋建築正面、入口或招牌'},
-{ id: 'mingda', name: '明達館', lat: 25.01970, lng: 121.54380, photoGuide: '拍到明達館正面或招牌'},
+{ id: 'mingda', name: '明達館', lat: 25.017758, lng: 121.543411, photoGuide: '拍到明達館正面或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
 ];
 
 // Game boundary: user-drawn polygon (2026-12-17, 57 points, exact values
