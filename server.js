@@ -118,6 +118,7 @@ return inside;
 }
 
 const DEFAULT_CONFIG = {
+hideMs: 2 * 60 * 1000, // 開局躲藏期 2 分鐘：逃跑者先散開，獵人不能感染
 missionMs: 5 * 60 * 1000, // 任務限時 5 分鐘
 exposeMs: 60 * 1000, // 行蹤暴露 60 秒
 survivalMs: 10 * 60 * 1000, // 存活每 10 分鐘 +50
@@ -131,6 +132,7 @@ outOfBoundsPenaltyCap: 200, // 之後每次扣分上限
 };
 //?fast=1 / fast:true shortens timers for testing.
 const FAST_CONFIG = {
+hideMs: 10 * 1000, // 快速測試：躲藏期縮短為 10 秒
 missionMs: 60 * 1000,
 exposeMs: 15 * 1000,
 survivalMs: 30 * 1000,
@@ -173,14 +175,14 @@ missionId: null, missionDeadline: null, lastMissionId: null,
 exposedUntil: null, exposedTo: null, // 'hunter' | 'runner'
 hunterSnapshot: null, // 打卡成功獎勵：{ at, hunters: [{id,name,lat,lng}] }，只有本人看得到
 hunterSince: null, runnerSince: null, lastSurvivalAt: null,
-scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, penalty: 0},
+scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, survivorBonus: 0, penalty: 0},
 outSince: null, outLevel: 0, outNextDeductAt: null, // 出界計時／遞增扣分階級／下次扣分時間
 missionsDone: 0, infections: 0,
 clients: new Set(), // SSE responses
 };
 }
 const totalScore = p => Math.max(0,
-p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonus
+p.scores.mission + p.scores.survival + p.scores.infection + p.scores.wipeoutBonus + (p.scores.survivorBonus || 0)
 - (p.scores.penalty || 0));
 
 // Distance-weighted mission draw (user decision 2026-12-17): weight decays
@@ -250,7 +252,7 @@ const had = p.outSince !== null || p.outLevel > 0;
 p.outSince = null; p.outLevel = 0; p.outNextDeductAt = null;
 return had;
 };
-if (t < room.startedAt + room.config.outOfBoundsGraceMs) return reset();
+if (t < room.hideEndsAt || t < room.startedAt + room.config.outOfBoundsGraceMs) return reset();
 if (pointInPolygon(p.pos, BOUNDARY)) return reset();
 if (p.outSince === null) { p.outSince = t; return true; }
 let changed = false;
@@ -309,6 +311,8 @@ exposedUntil: p.exposedUntil}));
 
 return {
 code: room.code, status: room.status, durationMin: room.durationMin,
+phase: room.status === 'playing' ? (room.huntStarted ? 'hunt' : 'hide') : room.status,
+hideEndsAt: room.hideEndsAt || null,
 startedAt: room.startedAt, endsAt: room.endsAt, serverNow: t,
 config: room.config, fast: room.fast,
 checkpoints: CHECKPOINTS, boundary: BOUNDARY,
@@ -354,12 +358,20 @@ for (const res of p.clients) sendSSE(res, 'state', state);
 }
 }
 
-function endGame(room, wipeout) {
+function endGame(room, wipeout, reason) {
 if (room.status === 'ended') return;
 room.status = 'ended';
 room.endedAt = now();
 for (const p of room.players.values()) p.hunterSnapshot = null;
 room.wipeout =!!wipeout;
+if (!wipeout && (!reason || reason === 'time')) {
+// Survivor bonus (user decision 2026-12-17): each runner still alive
+// when game time ends gets +300. No bonus on wipeout, host early end,
+// or all runners leaving/kicked.
+for (const p of room.players.values()) {
+if (p.role === 'runner') p.scores.survivorBonus = 300;
+}
+}
 if (wipeout) {
 for (const p of room.players.values()) {
 if (p.role === 'hunter' && p.hunterSince) {
@@ -367,8 +379,12 @@ p.scores.wipeoutBonus = Math.round((room.endedAt - p.hunterSince) / 60000 * 5);
 }
 }
 announce(room, '所有逃跑者已被感染，獵人全滅獲勝！');
+} else if (reason === 'host') {
+announce(room, '房主提前結束遊戲，依總分排名。');
+} else if (reason === 'noRunners') {
+announce(room, '所有逃跑者已離場，遊戲結束，依總分排名。');
 } else {
-announce(room, '時間到！遊戲結束，依總分排名。');
+announce(room, '時間到！遊戲結束，存活逃跑者各 +300 分，依總分排名。');
 }
 broadcast(room);
 }
@@ -381,16 +397,36 @@ const shuffled = [...players].sort(() => crypto.randomInt(3) - 1);
 const t = now();
 room.status = 'playing';
 room.startedAt = t;
+room.hideEndsAt = t + Math.max(0, Number(room.config.hideMs) || 0);
+room.huntStarted = room.hideEndsAt <= t;
 room.endsAt = t + room.durationMin * 60 * 1000;
 shuffled.forEach((p, i) => {
 if (i < hunterCount) {
-p.role = 'hunter'; p.hunterSince = t;
+p.role = 'hunter'; p.hunterSince = room.huntStarted ? t : null;
 } else {
 p.role = 'runner'; p.runnerSince = t; p.lastSurvivalAt = t;
-drawMission(room, p);
+// First mission is assigned only when hunting begins, so the opening
+// hide phase is purely for runners to scatter and hide.
+if (room.huntStarted) drawMission(room, p);
 }
 });
-announce(room, `遊戲開始！共 ${total} 人，初始獵人 ${hunterCount} 人。逃跑者開始跑任務！`);
+if (room.huntStarted) {
+announce(room, `遊戲開始！共 ${total} 人，初始獵人 ${hunterCount} 人。獵人出發，逃跑者開始跑任務！`);
+} else {
+const hideSec = Math.round((room.hideEndsAt - t) / 1000);
+announce(room, `遊戲開始！共 ${total} 人，初始獵人 ${hunterCount} 人。躲藏期 ${hideSec} 秒：逃跑者先散開躲好，獵人還不能抓人！`);
+}
+broadcast(room);
+}
+
+function beginHunt(room, t) {
+if (room.status !== 'playing' || room.huntStarted) return;
+room.huntStarted = true;
+for (const p of room.players.values()) {
+if (p.role === 'hunter' && !p.hunterSince) p.hunterSince = room.hideEndsAt;
+if (p.role === 'runner' && !p.missionId && !p.exposedUntil) drawMission(room, p);
+}
+announce(room, '躲藏期結束，獵人出發！逃跑者開始跑任務！');
 broadcast(room);
 }
 
@@ -403,6 +439,7 @@ let changed = false;
 const cfg = room.config;
 
 if (t >= room.endsAt) { endGame(room, false); continue;}
+if (!room.huntStarted && t >= room.hideEndsAt) beginHunt(room, t);
 
 for (const p of room.players.values()) {
 if (evaluateBoundary(room, p, t)) changed = true;
@@ -514,7 +551,7 @@ cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
   Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
 return cfg; })(),
 players: new Map(), messages: [],
-startedAt: null, endsAt: null, endedAt: null, wipeout: false,
+startedAt: null, hideEndsAt: null, huntStarted: false, endsAt: null, endedAt: null, wipeout: false,
 createdAt: now(),
 };
 const host = makePlayer(body.name, true);
@@ -601,14 +638,20 @@ case 'checkin': {
 if (room.status!== 'playing' || player.role!== 'runner' ||!player.missionId) {
 return json(res, 409, { error: '目前沒有可打卡的任務'});
 }
+if (player.missionDeadline && t >= player.missionDeadline) {
+return json(res, 409, { error: '任務時間已到，無法再打卡' });
+}
 const cp = CHECKPOINTS.find(c => c.id === player.missionId);
 let photo = null, similarity = null;
+// Failed GPS/photo/similarity checks below only reject this attempt:
+// the mission stays active, so the runner may retake/retry unlimited
+// times until the mission deadline. Only expiry causes exposure.
 if (!body.simulate) {
 // 正式打卡：GPS 40 公尺內 + 遊戲內相機即時拍照（前端不允許相簿上傳）
 if (!player.pos) return json(res, 400, { error: '尚未取得定位'});
 const d = haversineM(player.pos, cp);
 if (d > room.config.checkinRadiusM) {
-return json(res, 400, { error: `距離任務點還有 ${Math.round(d)} 公尺，未進入打卡範圍`});
+return json(res, 400, { error: `距離任務點還有 ${Math.round(d)} 公尺，未進入打卡範圍；任務尚未失敗，可靠近後重拍`});
 }
 if (!body.photo || typeof body.photo!== 'string') {
 return json(res, 400, { error: '打卡需要用遊戲內相機拍一張照片'});
@@ -627,7 +670,7 @@ return json(res, 400, { error: '照片相似度計算失敗，請重拍', thresh
 }
 if (similarity < threshold) {
 return json(res, 400, {
-error: `照片相似度 ${Math.round(similarity * 100)}%，需要至少 ${Math.round(threshold * 100)}%。換個角度、朝地標再拍一次`,
+error: `照片相似度 ${Math.round(similarity * 100)}%，需要至少 ${Math.round(threshold * 100)}%。任務尚未失敗，可換個角度無限重拍`,
 similarity, threshold });
 }
 }
@@ -656,6 +699,9 @@ return json(res, 200, { ok: true, similarity, state: stateFor(room, player)});
 case 'infect': {
 if (room.status!== 'playing' || player.role!== 'runner') {
 return json(res, 409, { error: '只有逃跑者可以被感染'});
+}
+if (!room.huntStarted) {
+return json(res, 409, { error: '躲藏期尚未結束，獵人還不能抓人', hideEndsAt: room.hideEndsAt });
 }
 const hasPos = player.pos && Number.isFinite(player.pos.lat) && Number.isFinite(player.pos.lng);
 const nearby = hasPos ? [...room.players.values()].filter(p =>
@@ -689,6 +735,35 @@ announce(room, sharers.length > 1
 : `${player.name} 已被感染（${sharers[0].name} +${share} 分），剩餘存活者 ${alive} 人`);
 if (alive === 0) endGame(room, true); else broadcast(room);
 return json(res, 200, { ok: true, state: stateFor(room, player)});
+}
+case 'hostEnd': {
+if (!player.isHost) return json(res, 403, { error: '只有房主可以提前結束遊戲' });
+if (room.status !== 'playing') return json(res, 409, { error: '遊戲尚未開始或已經結束' });
+endGame(room, false, 'host');
+return json(res, 200, { ok: true, state: stateFor(room, player) });
+}
+case 'hostKick': {
+if (!player.isHost) return json(res, 403, { error: '只有房主可以踢除玩家' });
+if (room.status === 'ended') return json(res, 409, { error: '遊戲已經結束' });
+const target = room.players.get(body.targetId);
+if (!target) return json(res, 404, { error: '找不到要踢除的玩家' });
+if (target.id === player.id) return json(res, 400, { error: '房主不能踢除自己' });
+// A kicked runner is simply removed: neither a survivor nor infected,
+// and they do not appear in the final ranking.
+room.players.delete(target.id);
+for (const client of target.clients) {
+sendSSE(client, 'kicked', { message: '你已被房主移出遊戲' });
+try { client.end(); } catch (_) {}
+}
+target.clients.clear();
+announce(room, `${target.name} 已被房主移出遊戲`);
+if (room.status === 'playing' && room.huntStarted &&
+![...room.players.values()].some(p => p.role === 'runner')) {
+endGame(room, false, 'noRunners');
+} else {
+broadcast(room);
+}
+return json(res, 200, { ok: true, state: stateFor(room, player) });
 }
 case 'chat': {
 const channel = body.channel;
