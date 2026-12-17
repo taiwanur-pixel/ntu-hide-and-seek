@@ -103,6 +103,10 @@
     color:#ffd7d4; border-radius:12px; padding:12px; font-weight:900; font-size:19px;
     text-align:center; margin:10px 0; }
   #radarBanner.close { background:#4a120e; animation:radarPulse 1s infinite; }
+  /* 獵人直覺：5 分鐘沒抓到人觸發，獵人看逃跑者位置快照 10 秒 */
+  #intuitionBanner { display:none; background:#3a2408; border:1px solid #f0883e;
+    color:#ffe1c2; border-radius:12px; padding:12px; font-weight:900; font-size:19px;
+    text-align:center; margin:10px 0; }
   @keyframes radarPulse { 0%,100% { transform:scale(1); } 50% { transform:scale(1.02); } }
   /* 開局抽籤翻卡：點卡或自動 3D 翻開，正面明確標示獵人／逃跑者，
      翻開後停留約 2 秒進入躲藏期。 */
@@ -180,6 +184,8 @@
         <li>獵人介面是紅色、逃跑者介面是綠色；被感染的瞬間，你的介面會立刻變紅。</li>
         <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
         <li>獵人雷達：躲藏期結束後，最近的逃跑者在 100 公尺內時，獵人畫面會顯示「最近獵物約 XX 公尺」（四捨五入到十位數），只給距離、不給方向和位置；逃跑者看不到獵人距離，躲藏期也沒有雷達。</li>
+        <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 16 個打卡點（📍＋名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
+        <li>獵人直覺（獵人劣勢補償）：連續 5 分鐘沒有任何人被感染，就會觸發「獵人直覺」——所有獵人在地圖上看到全部存活逃跑者當下位置的快照 10 秒（凍結位置、不是即時追蹤，10 秒後消失）。觸發時全體都會收到公布，逃跑者聽到就快換位置！有人被感染或觸發後，5 分鐘計時重新開始。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
         <li>離線：60 秒沒有活動會在玩家清單標示「📴離線」。離線仍算存活，但離線時間不加存活分；結束時還離線的人列入排名但不算存活者（沒有存活獎勵；若剩下的逃跑者都在離線，獵人照全滅拿獎勵）。連續離線滿 10 分鐘自動移出遊戲，10 分鐘內回來分數和身份都保留。</li>
       </ul>
@@ -253,8 +259,13 @@
     </div>
     <div id="hideBanner"></div>
     <div id="radarBanner"></div>
+    <div id="intuitionBanner"></div>
     <div id="exposeBanner"></div>
     <div id="oobBanner"></div>
+    <div class="card hidden" id="hunterInfo">
+      <div style="font-size:20px;font-weight:900">🧟 獵人巡邏中</div>
+      <p class="muted" style="margin:6px 0 0">你不用打卡。地圖上的 📍 是全部 16 個打卡點，逃跑者每 5 分鐘要去其中一個拍照——去這些地方附近埋伏巡邏！</p>
+    </div>
     <div class="card" id="missionCard">
       <div class="muted">目前任務（5 分鐘內到達打卡）</div>
       <div style="font-size:24px;font-weight:900" id="missionName">-</div>
@@ -283,12 +294,6 @@
     </div>
     <button id="infectBtn" class="danger" style="width:100%">🧟 我被感染了</button>
     <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
-    <!-- 房主控制放遊戲畫面最下方，避免誤觸；結束/踢除都有確認對話框 -->
-    <div class="card hidden" id="hostGameControls" style="margin-top:36px">
-      <h2>房主控制</h2>
-      <p class="muted">可提前結束遊戲並結算排名；踢除玩家請用上方玩家列的「踢除」按鈕。兩者都會先跳確認，不會誤觸生效。</p>
-      <button id="hostEndBtn" class="danger" style="width:100%">提前結束遊戲</button>
-    </div>
   </section>
 
   <!-- 結算 -->
@@ -319,6 +324,14 @@
       <p class="muted">語音訊息：按住 🎙 錄音、放開送出（最長 15 秒）。</p>
     </div>
   </section>
+
+  <!-- 房主控制放整個遊戲畫面最下方（聊天室之後），避免誤觸；
+       結束/踢除都有頁面內確認彈窗 -->
+  <div class="card hidden" id="hostGameControls" style="margin-top:36px">
+    <h2>房主控制</h2>
+    <p class="muted">可提前結束遊戲並結算排名；踢除玩家請用上方玩家列的「踢除」按鈕。兩者都會先跳確認，不會誤觸生效。</p>
+    <button id="hostEndBtn" class="danger" style="width:100%">提前結束遊戲</button>
+  </div>
 </div>
 
 <!-- 開局抽籤翻卡（只揭曉自己角色，點卡翻開） -->
@@ -404,6 +417,7 @@ const $ = id => document.getElementById(id);
 let session = JSON.parse(localStorage.getItem('ntuHideSeek') || 'null'); // {code, token}
 let state = null, es = null, myPos = null, simPos = null;
 let map = null, markers = {}, missionMarker = null, myMarker = null;
+let hunterCheckpointLayer = null; // 獵人專用：全部打卡點標記
 let currentChannel = 'all', lastSystemMsgId = null, wakeLock = null;
 let lastPosSent = 0, heartbeatTimer = null;
 // 羅盤 heading-up：headingMode 開啟時地圖跟著面對方向轉（朝向朝上）。
@@ -659,6 +673,29 @@ function setMarker(key, lat, lng, color, label) {
     { radius: 10, color, fillColor: color, fillOpacity: .85 })
     .addTo(map).bindTooltip(label, { permanent: true, direction: 'top' });
 }
+// 獵人不用打卡：地圖顯示全部打卡點標記（📍＋名稱），知道逃跑者
+// 可能出沒的區域；逃跑者維持原樣（只有自己的任務標記＋小灰點）。
+function updateHunterCheckpoints(s) {
+  if (!map) return;
+  if (s.me.role !== 'hunter') {
+    if (hunterCheckpointLayer) {
+      map.removeLayer(hunterCheckpointLayer);
+      hunterCheckpointLayer = null;
+    }
+    return;
+  }
+  if (hunterCheckpointLayer) return; // 已畫好，不重建
+  hunterCheckpointLayer = L.layerGroup();
+  for (const c of s.checkpoints) {
+    L.marker([c.lat, c.lng], {
+      icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12],
+        html: '<div style="font-size:20px;text-align:center">📍</div>' }),
+      keyboard: false,
+    }).bindTooltip('打卡點：' + c.name, { permanent: true, direction: 'top' })
+      .addTo(hunterCheckpointLayer);
+  }
+  hunterCheckpointLayer.addTo(map);
+}
 function centerOnMe() {
   if (!myPos) return toast('📍 尚未取得 GPS 位置，請確認定位權限已開啟');
   if (!map) return toast('📍 地圖尚未載入');
@@ -875,6 +912,8 @@ function render(s) {
   $('viewLobby').classList.toggle('hidden', s.status !== 'lobby');
   $('viewGame').classList.toggle('hidden', s.status !== 'playing');
   $('viewEnd').classList.toggle('hidden', s.status !== 'ended');
+  $('hostGameControls').classList.toggle('hidden',
+    !(s.status === 'playing' && s.me.isHost));
 
   // 系統公布 -> toast
   const sysMsgs = s.messages.filter(m => m.type === 'system');
@@ -906,7 +945,14 @@ function render(s) {
     $('infectBtn').textContent = s.phase === 'hide'
       ? '🧟 躲藏期中，獵人還不能抓人' : '🧟 我被感染了';
     $('checkinBtn').disabled = !s.me.mission;
+    // 獵人不用打卡：隱藏任務／拍照打卡 UI，改顯示巡邏提示卡
     $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
+    $('hunterInfo').classList.toggle('hidden', s.me.role !== 'hunter');
+    $('simCheckinBtn').classList.toggle('hidden', s.me.role !== 'runner');
+    updateHunterCheckpoints(s);
+    if (s.me.role === 'hunter' && missionMarker && map) {
+      map.removeLayer(missionMarker); missionMarker = null;
+    }
     // 獵人雷達：伺服器只給最近獵物距離（四捨五入到十位數），
     // 100 公尺外／躲藏期／逃跑者都是 null，不顯示。
     const radar = $('radarBanner');
@@ -918,6 +964,12 @@ function render(s) {
         ? '📡 最近獵物就在身邊！'
         : '📡 最近獵物約 ' + s.me.radarDistanceM + ' 公尺';
     } else radar.style.display = 'none';
+    // 獵人直覺：快照顯示期間獵人橫幅提示（標記在下方地圖區畫）
+    const intuition = $('intuitionBanner');
+    if (s.me.role === 'hunter' && s.me.intuitionSnapshot) {
+      intuition.style.display = 'block';
+      intuition.textContent = '🧠 獵人直覺！逃跑者位置快照顯示中，快去抓！';
+    } else intuition.style.display = 'none';
 
     if (s.me.mission) {
       $('missionName').textContent = '📍 ' + s.me.mission.name;
@@ -970,6 +1022,14 @@ function render(s) {
         setMarker('hsnap-' + h.id, h.lat, h.lng, '#bc8cff',
           '🧟 獵人快照 ' + h.name + ' ' + snapTime);
         seen.add('hsnap-' + h.id);
+      }
+    }
+    // 獵人直覺快照（橘色，凍結在觸發當下，10 秒後伺服器清除）
+    if (s.me.intuitionSnapshot) {
+      for (const r of s.me.intuitionSnapshot.runners) {
+        setMarker('intuition-' + r.id, r.lat, r.lng, '#f0883e',
+          '🧠 直覺 ' + r.name);
+        seen.add('intuition-' + r.id);
       }
     }
     for (const k of Object.keys(markers)) {
