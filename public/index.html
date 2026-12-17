@@ -65,6 +65,10 @@
   table { width:100%; border-collapse:collapse; font-size:14px; }
   th, td { padding:7px 4px; border-bottom:1px solid var(--line); text-align:right; }
   th:first-child, td:first-child { text-align:left; }
+  .rules summary { font-size:17px; font-weight:800; cursor:pointer; }
+  .rules h3 { font-size:15px; margin:12px 0 4px; color:var(--accent); }
+  .rules ul { margin:4px 0; padding-left:20px; }
+  .rules li { margin:4px 0; line-height:1.5; font-size:15px; }
   .hidden { display:none !important; }
   .modal { position:fixed; inset:0; background:rgba(0,0,0,.75); z-index:9998;
     display:none; align-items:center; justify-content:center; padding:16px; }
@@ -97,9 +101,58 @@
              style="text-transform:uppercase; letter-spacing:4px; font-size:22px; text-align:center">
       <button id="joinBtn" class="secondary" style="width:100%">加入</button>
     </div>
-    <p class="muted">規則：感染模式、16 個任務點隨機抽、5 分鐘限時打卡；
-      任務失敗即時行蹤暴露 60 秒；打卡需到點後用遊戲內相機拍照，公布只有名字與照片（不公布地點），感染全體公布。不可離開校園範圍（地圖紅色虛線邊界），連續在界外 20 秒判定出界，之後每 10 秒遞增扣分（10、20、40、80、160，之後每次 200），返回界內才停止。
-      玩的時候請保持螢幕亮著、開啟定位，建議帶行動電源。</p>
+    <details class="card rules" open>
+      <summary>📖 遊戲規則（先看完再加入）</summary>
+
+      <h3>🧟 怎麼玩</h3>
+      <ul>
+        <li>獵人抓到逃跑者，逃跑者就變成獵人，一起抓其他人。</li>
+        <li>逃跑者全部被感染，或時間到，遊戲結束，依分數排名。</li>
+        <li>初始獵人：總人數的 15%（無條件進位）；9 人以下固定 1 位。</li>
+      </ul>
+
+      <h3>📍 任務（逃跑者）</h3>
+      <ul>
+        <li>每 5 分鐘抽一個任務點（共 16 個點隨機抽）。</li>
+        <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。</li>
+        <li>成功 +100 分，只公布你的名字和照片，不公布位置，拍完快跑！</li>
+        <li>失敗：你的即時位置暴露給獵人 60 秒。</li>
+      </ul>
+
+      <h3>🏆 計分</h3>
+      <ul>
+        <li>任務成功 +100 分；存活每 10 分鐘 +50 分。</li>
+        <li>感染一人 +200 分。</li>
+        <li>全滅獎勵：獵人當獵人的分鐘數 × 5 分（沒全滅就沒有）。</li>
+        <li>被感染後，逃跑期間的分數會保留，兩邊一起算。</li>
+      </ul>
+
+      <h3>🛰 位置情報</h3>
+      <ul>
+        <li>每 3 分鐘雙方互看一次位置快照；最後 10 分鐘改每 1 分鐘。</li>
+        <li>獵人 15 分鐘沒抓到人，位置暴露給逃跑者 60 秒。</li>
+      </ul>
+
+      <h3>🚧 邊界</h3>
+      <ul>
+        <li>不要離開地圖紅色虛線範圍。連續在界外 20 秒判定出界。</li>
+        <li>出界後每 10 秒扣分，越來越重：10、20、40、80、160，之後每次 200 分。</li>
+        <li>回到界內就停止扣分。</li>
+      </ul>
+
+      <h3>💬 聊天</h3>
+      <ul>
+        <li>三個頻道：全體、獵人、逃跑者，可打字也可傳語音訊息。</li>
+        <li>被感染立刻換到獵人頻道——你在逃跑者頻道聽到的情報也會跟著過去，講話小心！</li>
+      </ul>
+
+      <h3>⚠️ 安全</h3>
+      <ul>
+        <li>不進室內、不騎車；過馬路用走的。</li>
+        <li>螢幕保持開啟、定位打開，建議帶行動電源。</li>
+        <li>抓人輕觸就好，不要推擠、拉扯。</li>
+      </ul>
+    </details>
   </section>
 
   <!-- 大廳 -->
