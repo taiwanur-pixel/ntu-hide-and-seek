@@ -35,6 +35,9 @@
   .hud .cell { flex:1; background:var(--card); border:1px solid var(--line);
     border-radius:12px; padding:8px 2px; }
   .hud .num { font-size:20px; font-weight:900; } .hud .lbl { font-size:12px; color:var(--muted); }
+  #hideBanner { display:none; background:#102a43; border:1px solid #58a6ff;
+    color:#cfe8ff; border-radius:12px; padding:12px; font-weight:800; text-align:center; margin:10px 0; }
+  .kickBtn { padding:6px 10px; font-size:13px; min-height:34px; margin-left:8px; }
   #exposeBanner, #oobBanner { display:none; background:#4a120e; border:1px solid var(--danger);
     color:#ffd7d4; border-radius:12px; padding:12px; font-weight:800; text-align:center; margin:10px 0; }
   #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:9999;
@@ -90,7 +93,7 @@
         <option value="90">一局 90 分鐘</option>
       </select>
       <label class="muted"><input type="checkbox" id="fastChk" style="width:auto">
-        快速測試模式（任務 60 秒、暴露 15 秒）</label>
+        快速測試模式（躲藏 10 秒、任務 60 秒、暴露 15 秒）</label>
       <div style="height:8px"></div>
       <button id="createBtn" style="width:100%">建立房間</button>
     </div>
@@ -109,12 +112,14 @@
         <li>獵人抓到逃跑者，逃跑者就變成獵人，一起抓其他人。</li>
         <li>逃跑者全部被感染，或時間到，遊戲結束，依分數排名。</li>
         <li>初始獵人：總人數的 15%（無條件進位）；9 人以下固定 1 位。</li>
+        <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
+        <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
       </ul>
 
       <h3>📍 任務（逃跑者）</h3>
       <ul>
         <li>每 5 分鐘抽一個任務點（共 16 個點，依你目前位置的距離加權抽：越遠機率越低，但仍有可能抽到）。</li>
-        <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。</li>
+        <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。距離太遠、照片或相似度沒過都還不算失敗，任務時間內可無限重拍；只有時間到還沒成功才算任務失敗。</li>
         <li>成功 +100 分，只公布你的名字和照片，不公布位置，拍完快跑！</li>
         <li>打卡成功獎勵：你的地圖上會出現所有獵人當下位置的快照（只有你看得到，是打卡那一瞬間的位置、不會即時更新，下次打卡成功才換新）。</li>
         <li>失敗：你的即時位置暴露給獵人 60 秒。</li>
@@ -122,7 +127,7 @@
 
       <h3>🏆 計分</h3>
       <ul>
-        <li>任務成功 +100 分；存活每 10 分鐘 +50 分。</li>
+        <li>任務成功 +100 分；存活每 10 分鐘 +50 分；時間到仍存活的逃跑者各 +300 分存活獎勵（全滅或房主提前結束不發）。</li>
         <li>感染一人 +500 分：被抓時在逃跑者 20 公尺內的獵人平分（四捨五入到十位數）；附近沒有獵人時，由被抓的人選一位獵人拿全分。</li>
         <li>全滅獎勵：獵人當獵人的分鐘數 × 5 分（沒全滅就沒有）。</li>
         <li>被感染後，逃跑期間的分數會保留，兩邊一起算。</li>
@@ -158,6 +163,10 @@
       <div class="muted" style="text-align:center" id="lobbyInfo"></div>
     </div>
     <div class="card"><h2>玩家</h2><div id="lobbyPlayers"></div></div>
+    <div class="card hidden" id="hostLobbyControls">
+      <h2>房主控制</h2>
+      <p class="muted">需要時可用玩家列右邊的「踢除」按鈕移除玩家。</p>
+    </div>
     <button id="startBtn" style="width:100%" class="hidden">開始遊戲</button>
     <p class="muted" id="waitHost">等待房主開始遊戲…</p>
   </section>
@@ -170,6 +179,7 @@
       <div class="cell"><div class="num" id="hudAlive">-</div><div class="lbl">存活逃跑者</div></div>
       <div class="cell"><div class="num" id="hudTime">--:--</div><div class="lbl">剩餘時間</div></div>
     </div>
+    <div id="hideBanner"></div>
     <div id="exposeBanner"></div>
     <div id="oobBanner"></div>
     <div class="card" id="missionCard">
@@ -199,6 +209,11 @@
       </div>
     </div>
     <button id="infectBtn" class="danger" style="width:100%">🧟 我被感染了</button>
+    <div class="card hidden" id="hostGameControls">
+      <h2>房主控制</h2>
+      <p class="muted">可提前結束遊戲並結算排名；踢除玩家請用下方玩家列的「踢除」按鈕。</p>
+      <button id="hostEndBtn" class="danger" style="width:100%">提前結束遊戲</button>
+    </div>
     <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
   </section>
 
@@ -236,7 +251,7 @@
 <div class="modal" id="camModal">
   <div class="box">
     <h2>📸 拍照打卡</h2>
-    <p class="muted">朝任務地標拍一張。打卡照片會公布給所有人（不公布地點名稱），獵人會從照片背景猜你在哪，拍完快跑！</p>
+    <p class="muted">朝任務地標拍一張。距離、照片或相似度沒過時，任務時間內可無限重拍。打卡照片會公布給所有人（不公布地點名稱），獵人會從照片背景猜你在哪，拍完快跑！</p>
     <video id="camVideo" autoplay playsinline muted></video>
     <img id="camPreview" class="hidden" alt="打卡照片預覽">
     <p class="muted" id="camInfo"></p>
@@ -349,6 +364,10 @@ function connectSSE() {
   es = new EventSource('/api/rooms/' + session.code + '/events?token=' +
     encodeURIComponent(session.token));
   es.addEventListener('state', e => render(JSON.parse(e.data)));
+  es.addEventListener('kicked', () => {
+    alert('你已被房主移出遊戲');
+    leaveRoom();
+  });
   es.onerror = () => { /* EventSource 會自動重連 */ };
 }
 
@@ -440,11 +459,16 @@ function roleTag(role) {
   if (role === 'runner') return '<span class="tag runner">逃跑者</span>';
   return '';
 }
-function playerRows(players) {
+function playerRows(players, canKick) {
   return players.map(p =>
     '<div class="player"><span>' + escapeHtml(p.name) +
     (p.isHost ? ' 👑' : '') + ' ' + roleTag(p.role) +
-    (p.exposed ? ' ⚠️暴露中' : '') + (p.outOfBounds ? ' 🚧界外' : '') + '</span><b>' + p.score + ' 分</b></div>').join('');
+    (p.exposed ? ' ⚠️暴露中' : '') + (p.outOfBounds ? ' 🚧界外' : '') + '</span>' +
+    '<span><b>' + p.score + ' 分</b>' +
+    (canKick && !p.isHost
+      ? '<button class="danger kickBtn" data-kick="' + p.id + '" data-name="' +
+        escapeHtml(p.name) + '">踢除</button>' : '') +
+    '</span></div>').join('');
 }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c =>
@@ -472,7 +496,8 @@ function render(s) {
     $('roomCode').textContent = s.code;
     $('lobbyInfo').textContent = '一局 ' + s.durationMin + ' 分鐘' +
       (s.fast ? '・快速測試模式' : '') + '・目前 ' + s.players.length + ' 人';
-    $('lobbyPlayers').innerHTML = playerRows(s.players);
+    $('lobbyPlayers').innerHTML = playerRows(s.players, s.me.isHost);
+    $('hostLobbyControls').classList.toggle('hidden', !s.me.isHost);
     $('startBtn').classList.toggle('hidden', !s.me.isHost);
     $('waitHost').classList.toggle('hidden', s.me.isHost);
   }
@@ -482,8 +507,13 @@ function render(s) {
     $('hudRole').textContent = s.me.role === 'hunter' ? '🧟 獵人' : '🏃 逃跑者';
     $('hudScore').textContent = s.me.score;
     $('hudAlive').textContent = s.aliveRunners;
-    $('gamePlayers').innerHTML = playerRows(s.players);
+    $('gamePlayers').innerHTML = playerRows(s.players, s.me.isHost);
+    $('hostGameControls').classList.toggle('hidden', !s.me.isHost);
     $('infectBtn').classList.toggle('hidden', s.me.role !== 'runner');
+    $('infectBtn').disabled = s.phase === 'hide';
+    $('infectBtn').textContent = s.phase === 'hide'
+      ? '🧟 躲藏期中，獵人還不能抓人' : '🧟 我被感染了';
+    $('checkinBtn').disabled = !s.me.mission;
     $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
 
     if (s.me.mission) {
@@ -510,6 +540,12 @@ function render(s) {
         missionMarker.bindTooltip('任務：' + s.me.mission.name,
           { permanent: true, direction: 'top' });
       }
+    } else if (s.me.role === 'runner' && s.phase === 'hide') {
+      $('missionName').textContent = '🙈 躲藏期：先散開躲好！';
+      $('missionGuide').textContent = '躲藏期結束後才會派第一個任務，獵人也才能開始抓人。';
+      $('missionRefWrap').classList.add('hidden');
+      $('missionRefImg').dataset.url = '';
+      if (missionMarker && map) { map.removeLayer(missionMarker); missionMarker = null; }
     } else if (s.me.role === 'runner') {
       $('missionName').textContent = '⚠️ 行蹤暴露中，撐過去！';
       $('missionGuide').textContent = '';
@@ -540,13 +576,16 @@ function render(s) {
     tickHud();
   }
 
+  if ((s.status === 'ended' || (s.status === 'playing' && !s.me.mission)) &&
+      $('camModal').style.display === 'flex') stopCamera();
   if (s.status === 'ended') {
     $('endTitle').textContent = s.wipeout ? '🧟 獵人全滅獲勝！' : '⏰ 時間到，遊戲結束';
-    const head = '<tr><th>玩家</th><th>任務</th><th>存活</th><th>感染</th><th>全滅獎勵</th><th>出界扣分</th><th>總分</th></tr>';
+    const head = '<tr><th>玩家</th><th>任務</th><th>存活</th><th>感染</th><th>全滅獎勵</th><th>存活獎勵</th><th>出界扣分</th><th>總分</th></tr>';
     $('rankTable').innerHTML = head + (s.ranking || []).map((p, i) =>
       '<tr><td>' + (i + 1) + '. ' + escapeHtml(p.name) + ' ' + roleTag(p.role) + '</td>' +
       '<td>' + p.scores.mission + '</td><td>' + p.scores.survival + '</td>' +
-      '<td>' + p.scores.infection + '</td><td>' + p.scores.wipeoutBonus + '</td>' +
+       '<td>' + p.scores.infection + '</td><td>' + p.scores.wipeoutBonus + '</td>' +
+      '<td>' + (p.scores.survivorBonus || 0) + '</td>' +
       '<td>-' + (p.scores.penalty || 0) + '</td>' +
       '<td><b>' + p.score + '</b></td></tr>').join('');
   }
@@ -559,6 +598,13 @@ function tickHud() {
   const offset = state.serverNow - Date.now(); // 粗略校正（render 時更新）
   const nowMs = Date.now() + (tickHud._offset || 0);
   $('hudTime').textContent = fmtTime(state.endsAt - nowMs);
+  const hideBanner = $('hideBanner');
+  if (state.phase === 'hide' && state.hideEndsAt > nowMs) {
+    hideBanner.style.display = 'block';
+    hideBanner.textContent = '🙈 躲藏期剩 ' +
+      Math.ceil((state.hideEndsAt - nowMs) / 1000) +
+      ' 秒：逃跑者先散開，獵人還不能抓人';
+  } else hideBanner.style.display = 'none';
   const banner = $('exposeBanner');
   if (state.me.exposedUntil && state.me.exposedUntil > nowMs) {
     banner.style.display = 'block';
@@ -578,6 +624,7 @@ function tickHud() {
       Math.ceil((state.me.outDeadline - nowMs) / 1000) +
       ' 秒內返回，否則判定出界開始扣分（每 10 秒遞增）！';
   } else oob.style.display = 'none';
+  if (!state.me.mission) $('missionInfo').textContent = '';
   if (state.me.mission) {
     const remain = state.me.mission.deadline - nowMs;
     let info = '任務剩餘 ' + fmtTime(remain);
@@ -685,8 +732,9 @@ $('camConfirm').onclick = async () => {
       (data.similarity != null ? '（相似度 ' + Math.round(data.similarity * 100) + '%）' : '') +
       '，地圖上有獵人快照，快離開這裡！');
   } catch (e) {
-    // 相似度不足等錯誤：留在相機畫面讓玩家重拍，訊息含相似度 %
-    $('camInfo').textContent = '❌ ' + e.message;
+    // GPS／照片／相似度失敗只拒絕這一次嘗試：留在相機畫面，
+    // 任務時間內可無限重拍（或取消後靠近一點再拍）。
+    $('camInfo').textContent = '❌ ' + e.message + '（任務時間內可無限重拍）';
     toast(e.message);
   } finally { $('camConfirm').disabled = false; }
 };
@@ -720,6 +768,25 @@ $('infectConfirm').onclick = async () => {
     } else toast(e.message);
   }
 };
+
+// ---------- 房主控制 ----------
+$('hostEndBtn').onclick = async () => {
+  if (!confirm('確定要提前結束遊戲並結算排名嗎？')) return;
+  try {
+    await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'hostEnd' });
+  } catch (e) { toast(e.message); }
+};
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-kick]');
+  if (!btn || !session) return;
+  if (!confirm('確定要踢除玩家「' + btn.dataset.name + '」嗎？')) return;
+  try {
+    await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'hostKick', targetId: btn.dataset.kick });
+    toast('已踢除 ' + btn.dataset.name);
+  } catch (err) { toast(err.message); }
+});
 
 // ---------- 聊天 ----------
 function updateChannelTabs(s) {
