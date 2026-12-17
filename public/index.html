@@ -187,6 +187,8 @@
         <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 16 個打卡點（📍＋名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
         <li>獵人直覺（獵人劣勢補償）：連續 5 分鐘沒有任何人被感染，就會觸發「獵人直覺」——所有獵人在地圖上看到全部存活逃跑者當下位置的快照 10 秒（凍結位置、不是即時追蹤，10 秒後消失）。觸發時全體都會收到公布，逃跑者聽到就快換位置！有人被感染或觸發後，5 分鐘計時重新開始。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
+        <li>遊戲結束後，結算畫面會顯示邀請碼並可複製邀請連結；房主可按「回到大廳，再來一局」，同一房間、同一邀請碼、原玩家不用重新加入，分數與角色重新計算。</li>
+        <li>若伺服器重啟導致房間不存在，畫面會自動清除舊房間並回到首頁，請重新建立或加入。</li>
         <li>離線：60 秒沒有活動會在玩家清單標示「📴離線」。離線仍算存活，但離線時間不加存活分；結束時還離線的人列入排名但不算存活者（沒有存活獎勵；若剩下的逃跑者都在離線，獵人照全滅拿獎勵）。連續離線滿 10 分鐘自動移出遊戲，10 分鐘內回來分數和身份都保留。</li>
       </ul>
 
@@ -302,6 +304,16 @@
       <h2 id="endTitle">遊戲結束</h2>
       <div style="overflow-x:auto"><table id="rankTable"></table></div>
     </div>
+    <div class="card">
+      <div class="muted" style="text-align:center">邀請碼（分享給朋友）</div>
+      <div class="big-code" id="endRoomCode"></div>
+      <div style="height:8px"></div>
+      <button id="endCopyInviteBtn" class="secondary" style="width:100%">📋 複製邀請連結</button>
+      <p class="muted" style="text-align:center;margin:6px 0 0">房主回到大廳後，新朋友可用這個邀請碼加入；原玩家不用重新加入</p>
+    </div>
+    <button id="rematchBtn" style="width:100%" class="hidden">↩️ 回到大廳，再來一局</button>
+    <p class="muted" id="waitRematch">等待房主回到大廳再來一局…</p>
+    <div style="height:8px"></div>
     <button class="secondary" style="width:100%" onclick="leaveRoom()">離開房間，回首頁</button>
   </section>
 
@@ -437,18 +449,81 @@ function toast(text) {
   const el = $('toast'); el.textContent = text; el.style.display = 'block';
   clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = 'none', 4500);
 }
+const STALE_SESSION_MESSAGE =
+  '房間已不存在（伺服器重啟），請重新建立或加入';
+function isStaleSessionResponse(status, data, path, body, requestSession) {
+  if (!requestSession || !requestSession.code) return false;
+  const match = String(path).match(/^\/api\/rooms\/([^/]+)(?:\/|$)/);
+  if (!match || decodeURIComponent(match[1]).toUpperCase() !==
+      String(requestSession.code).toUpperCase()) return false;
+  // A manual join with a mistyped code for some other room must not clear
+  // the current session. Requests for the session's own room (with its
+  // token, or a rejoin attempt for that same code) are stale when the
+  // server says the room/session is gone — e.g. a deploy restarted the
+  // in-memory server while this phone kept the old game screen.
+  if (body && body.token && body.token !== requestSession.token) return false;
+  return (status === 404 &&
+      (data.code === 'ROOM_NOT_FOUND' || /找不到房間/.test(data.error || ''))) ||
+    (status === 401 &&
+      (data.code === 'INVALID_SESSION' || /無效的玩家憑證/.test(data.error || '')));
+}
+function clearSessionToHome(message) {
+  localStorage.removeItem('ntuHideSeek');
+  session = null; state = null; simPos = null;
+  lastSystemMsgId = null; currentChannel = 'all';
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  if (es) { es.close(); es = null; }
+  if (typeof closeDraw === 'function') closeDraw();
+  if (typeof stopCamera === 'function') stopCamera();
+  $('hostConfirmModal').style.display = 'none';
+  $('infectModal').style.display = 'none';
+  if (map) {
+    for (const marker of Object.values(markers)) map.removeLayer(marker);
+    markers = {};
+    if (missionMarker) { map.removeLayer(missionMarker); missionMarker = null; }
+    if (hunterCheckpointLayer) {
+      map.removeLayer(hunterCheckpointLayer); hunterCheckpointLayer = null;
+    }
+  }
+  if (typeof chatNodeCache !== 'undefined') chatNodeCache.clear();
+  chatRenderedChannel = null; chatRenderedIds = [];
+  document.body.dataset.role = '';
+  $('viewHome').classList.remove('hidden');
+  $('viewLobby').classList.add('hidden');
+  $('viewGame').classList.add('hidden');
+  $('viewEnd').classList.add('hidden');
+  $('chatSection').classList.add('hidden');
+  $('hostGameControls').classList.add('hidden');
+  if (message) toast(message);
+}
+function expireStaleSession() {
+  if (!session) return;
+  clearSessionToHome(STALE_SESSION_MESSAGE);
+}
 async function api(path, body) {
+  const requestSession = session;
   const r = await fetch(path, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(data.error || ('HTTP ' + r.status)); e.data = data; throw e; }
+  if (!r.ok) {
+    const e = new Error(data.error || ('HTTP ' + r.status));
+    e.data = data; e.status = r.status;
+    if (isStaleSessionResponse(r.status, data, path, body, requestSession)) {
+      // Concurrent heartbeat/position/action calls may race here: the
+      // first one clears + toasts, the rest just carry the same message
+      // so their callers cannot overwrite it with「找不到房間」.
+      if (session === requestSession) expireStaleSession();
+      e.message = STALE_SESSION_MESSAGE;
+      e.sessionExpired = true;
+    }
+    throw e;
+  }
   return data;
 }
 function saveSession() { localStorage.setItem('ntuHideSeek', JSON.stringify(session)); }
 function leaveRoom() {
-  localStorage.removeItem('ntuHideSeek'); session = null; state = null;
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  if (es) es.close(); location.reload();
+  clearSessionToHome();
+  location.reload();
 }
 function fmtTime(ms) {
   if (ms < 0) ms = 0;
@@ -483,14 +558,16 @@ async function copyText(text) {
   ta.remove();
   return ok;
 }
-$('copyInviteBtn').onclick = async () => {
+async function copyInvite() {
   const code = (state && state.code) || (session && session.code) ||
-    $('roomCode').textContent.trim();
+    $('roomCode').textContent.trim() || $('endRoomCode').textContent.trim();
   if (!Invite.normalizeRoomCode(code)) return toast('目前沒有房間邀請碼');
   const text = Invite.inviteText(location.origin, code);
   if (await copyText(text)) toast('📋 複製成功，貼給朋友一起來玩！');
   else toast('複製失敗，請手動複製邀請碼 ' + code);
-};
+}
+$('copyInviteBtn').onclick = copyInvite;
+$('endCopyInviteBtn').onclick = copyInvite;
 
 // ---------- 房間 ----------
 $('createBtn').onclick = async () => {
@@ -531,6 +608,32 @@ function enterRoom(initialState) {
       { token: session.token, type: 'heartbeat' }).catch(() => {});
   }, 10000);
 }
+let sessionCheckAt = 0, sessionCheckInFlight = false;
+async function verifySessionAfterSseError() {
+  // EventSource errors do not expose the HTTP status. After a server
+  // restart the room is gone and reconnects get 404 forever, so probe the
+  // state endpoint (throttled): only an explicit room/session-gone reply
+  // clears the session; a network failure keeps it for auto-reconnect.
+  if (!session || sessionCheckInFlight ||
+      Date.now() - sessionCheckAt < 5000) return;
+  sessionCheckAt = Date.now();
+  sessionCheckInFlight = true;
+  const requestSession = session;
+  try {
+    const path = '/api/rooms/' + requestSession.code + '/state';
+    const r = await fetch(path + '?token=' +
+      encodeURIComponent(requestSession.token));
+    if (session !== requestSession) return;
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      if (isStaleSessionResponse(r.status, data, path,
+          { token: requestSession.token }, requestSession)) {
+        expireStaleSession();
+      }
+    }
+  } catch (_) { /* offline / server still restarting: keep session */ }
+  finally { sessionCheckInFlight = false; }
+}
 function connectSSE() {
   if (es) es.close();
   es = new EventSource('/api/rooms/' + session.code + '/events?token=' +
@@ -542,7 +645,7 @@ function connectSSE() {
     alert(msg);
     leaveRoom();
   });
-  es.onerror = () => { /* EventSource 會自動重連 */ };
+  es.onerror = () => { verifySessionAfterSseError(); };
 }
 
 // ---------- 定位 / 螢幕常亮 ----------
@@ -1043,6 +1146,9 @@ function render(s) {
       $('camModal').style.display === 'flex') stopCamera();
   if (s.status === 'ended') {
     $('endTitle').textContent = s.wipeout ? '🧟 獵人全滅獲勝！' : '⏰ 時間到，遊戲結束';
+    $('endRoomCode').textContent = s.code;
+    $('rematchBtn').classList.toggle('hidden', !s.me.isHost);
+    $('waitRematch').classList.toggle('hidden', s.me.isHost);
     const head = '<tr><th>玩家</th><th>任務</th><th>存活</th><th>感染</th><th>全滅獎勵</th><th>存活獎勵</th><th>出界扣分</th><th>總分</th></tr>';
     $('rankTable').innerHTML = head + (s.ranking || []).map((p, i) =>
       '<tr><td>' + (i + 1) + '. ' + escapeHtml(p.name) + ' ' + roleTag(p.role) +
@@ -1271,6 +1377,22 @@ $('hostEndBtn').onclick = async () => {
   } catch (e) { toast(e.message); }
   btn.disabled = false;
 };
+$('rematchBtn').onclick = async () => {
+  if (!session) return toast('尚未加入房間');
+  const ok = await hostConfirm('回到大廳再來一局？',
+    '同一房間、同一邀請碼、原玩家不用重新加入；分數、角色與任務會全部重置。',
+    '回到大廳');
+  if (!ok) return;
+  const btn = $('rematchBtn');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/rooms/' + session.code + '/action',
+      { token: session.token, type: 'hostReset' });
+    if (data.state) render(data.state);
+    toast('↩️ 已回到大廳，邀請碼不變');
+  } catch (e) { toast(e.message); }
+  btn.disabled = false;
+};
 document.addEventListener('click', async e => {
   const btn = e.target.closest('[data-kick]');
   if (!btn || !session) return;
@@ -1454,14 +1576,27 @@ voiceBtn.addEventListener('contextmenu', e => e.preventDefault());
   if (!session) return;
   // 點了別的房間的邀請連結進來：不要自動重連舊房間，留在首頁加入新房間。
   if (urlRoomCode && urlRoomCode !== session.code) return;
+  const requestSession = session;
+  const path = '/api/rooms/' + requestSession.code + '/state';
   try {
-    const r = await fetch('/api/rooms/' + session.code + '/state?token=' +
-      encodeURIComponent(session.token));
-    if (!r.ok) throw new Error('房間已不存在');
-    const data = await r.json();
+    const r = await fetch(path + '?token=' +
+      encodeURIComponent(requestSession.token));
+    const data = await r.json().catch(() => ({}));
+    if (session !== requestSession) return;
+    if (!r.ok) {
+      if (isStaleSessionResponse(r.status, data, path,
+          { token: requestSession.token }, requestSession)) {
+        expireStaleSession();
+      } else {
+        toast('連線失敗，請稍後重新整理再試');
+      }
+      return;
+    }
     enterRoom(data.state);
   } catch (_) {
-    localStorage.removeItem('ntuHideSeek'); session = null;
+    // Network failure is not proof the room is gone: keep the session so
+    // a refresh after the server/network recovers can still reconnect.
+    if (session === requestSession) toast('連線失敗，請稍後重新整理再試');
   }
 })();
 </script>
