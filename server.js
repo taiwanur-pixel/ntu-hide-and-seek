@@ -27,19 +27,19 @@ function referencePhotoUrl(checkpointId) {
 
 // Approximate real coordinates (lat, lng) on NTU campus.
 const CHECKPOINTS = [
-{ id: 'library', name: '總圖書館', lat: 25.01730, lng: 121.54000, photoGuide: '站在總圖前廣場，拍到建築正面'},
+{ id: 'library', name: '總圖書館', lat: 25.017631, lng: 121.540100, photoGuide: '站在總圖前廣場，拍到建築正面'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.01790, lng: 121.53960, photoGuide: '拍到傅鐘本體＋椰林大道背景'},
 { id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690, photoGuide: '站在湖邊拍到湖面＋涼亭或對岸建築'},
-{ id: 'farm', name: '舟山路農場', lat: 25.01450, lng: 121.53650, photoGuide: '拍到農場入口或溫室／田地'},
+{ id: 'farm', name: '舟山路農場', lat: 25.016522, lng: 121.540344, photoGuide: '拍到農場入口或溫室／田地'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'gym', name: '綜合體育館（新體）', lat: 25.02190, lng: 121.53550, photoGuide: '拍到體育館正面或招牌'},
-{ id: 'eso', name: '工科海洋系館門口', lat: 25.01960, lng: 121.54130, photoGuide: '拍到系館門口或招牌'},
-{ id: 'soclib', name: '社會科學院圖書館', lat: 25.02160, lng: 121.54290, photoGuide: '拍到圖書館入口或招牌'},
+{ id: 'eso', name: '工科海洋系館門口', lat: 25.017236, lng: 121.542481, photoGuide: '拍到系館門口或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
+{ id: 'soclib', name: '社會科學院圖書館', lat: 25.019881, lng: 121.542375, photoGuide: '拍到圖書館入口或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'maingate', name: '台大校門口', lat: 25.01370, lng: 121.53460, photoGuide: '拍到校門口大門或「國立臺灣大學」字樣'},
 { id: 'crescent', name: '新月台', lat: 25.01980, lng: 121.53480, photoGuide: '拍到新月台本體或周邊地標'},
 { id: 'xinsheng', name: '新生教學館', lat: 25.01840, lng: 121.54360, photoGuide: '拍到教學館正面或招牌'},
-{ id: 'law', name: '法律學院', lat: 25.02060, lng: 121.54440, photoGuide: '拍到法律學院建築正面或招牌'},
+{ id: 'law', name: '法律學院', lat: 25.020450, lng: 121.543494, photoGuide: '拍到法律學院建築正面或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'management1', name: '管學院第一大樓', lat: 25.01580, lng: 121.54350, photoGuide: '拍到管學院第一大樓正面或招牌'},
-{ id: 'women9', name: '女九餐廳', lat: 25.01953, lng: 121.53948, photoGuide: '拍到女九餐廳正面或招牌／入口'},
+{ id: 'women9', name: '女九餐廳', lat: 25.019353, lng: 121.539428, photoGuide: '拍到女九餐廳正面或招牌／入口'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'women1', name: '大一女（女生第一宿舍）', lat: 25.01503, lng: 121.53487, photoGuide: '拍到宿舍建築正面、入口或招牌'},
 { id: 'greenhouse', name: '綠色小屋', lat: 25.01556, lng: 121.53585, photoGuide: '拍到綠色小屋建築正面、入口或招牌'},
 { id: 'mingda', name: '明達館', lat: 25.017758, lng: 121.543411, photoGuide: '拍到明達館正面或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
