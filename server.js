@@ -29,7 +29,7 @@ function referencePhotoUrl(checkpointId) {
 // Approximate real coordinates (lat, lng) on NTU campus.
 const CHECKPOINTS = [
 { id: 'library', name: '總圖書館', lat: 25.017631, lng: 121.540100, photoGuide: '站在總圖前廣場，拍到建築正面'}, // 座標以參考照 GPS 校正（2026-12-17）
-{ id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.01790, lng: 121.53960, photoGuide: '拍到傅鐘本體＋椰林大道背景'},
+{ id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.017131, lng: 121.536683, photoGuide: '拍到傅鐘本體＋椰林大道背景'},
 { id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690, photoGuide: '站在湖邊拍到湖面＋涼亭或對岸建築'},
 { id: 'farm', name: '舟山路農場', lat: 25.016522, lng: 121.540344, photoGuide: '拍到農場入口或溫室／田地'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'gym', name: '綜合體育館（新體）', lat: 25.021547, lng: 121.535897, photoGuide: '拍到體育館正面或招牌'},
@@ -130,7 +130,8 @@ checkinRadiusM: 40,
 radarRadiusM: 100, // 獵人雷達：最近逃跑者在 100 公尺內時顯示距離（不給方向／位置）
 intuitionIntervalMs: 8 * 60 * 1000, // 獵人直覺：連續 8 分鐘沒抓到人觸發（獵人劣勢補償）
 intuitionDurationMs: 10 * 1000, // 獵人直覺快照顯示 10 秒（凍結位置，不是即時追蹤）
-photoSimilarityThreshold: 0.6, // 打卡照片 dHash 相似度門檻（有參考照片時）
+photoSimilarityThreshold: 0.75, // 打卡照片 MobileNet embedding cosine 相似度門檻（有參考照片時）
+dhashPhotoSimilarityThreshold: 0.6, // 模型載入失敗 fallback dHash 時的門檻
 outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
 outOfBoundsGraceMs: 60 * 1000, // 開局 60 秒內不判定出界（散開／定位穩定）
 outOfBoundsTickMs: 10 * 1000, // 判定出界後每 10 秒扣一次分
@@ -149,7 +150,8 @@ checkinRadiusM: 40,
 radarRadiusM: 100,
 intuitionIntervalMs: 30 * 1000, // 快速測試：30 秒沒抓到人觸發獵人直覺
 intuitionDurationMs: 5 * 1000,
-photoSimilarityThreshold: 0.6,
+photoSimilarityThreshold: 0.75,
+dhashPhotoSimilarityThreshold: 0.6,
 outOfBoundsMs: 5 * 1000,
 outOfBoundsGraceMs: 0,
 outOfBoundsTickMs: 2 * 1000,
@@ -806,7 +808,8 @@ return json(res, 200, { checkpoints: CHECKPOINTS, boundary: BOUNDARY});
 }
 
 // Reference photo for a checkpoint: shown on the runner's mission card as
-// angle guidance, and used by their browser to compute dHash similarity.
+// angle guidance, and used by their browser to compute photo similarity
+// (MobileNet embedding cosine; dHash only as model-load fallback).
 // Lookup is by known checkpoint id only, so no path traversal is possible.
 if (req.method === 'GET' && parts[0] === 'api' && parts[1] === 'references' && parts[2]) {
 const cp = CHECKPOINTS.find(c => c.id === parts[2]);
@@ -830,7 +833,9 @@ const room = {
 code: randCode(), status: 'lobby', durationMin, fast,
 config: (() => { const cfg = {...(fast? FAST_CONFIG: DEFAULT_CONFIG),...(body.config || {})};
 cfg.photoSimilarityThreshold = Math.min(1, Math.max(0,
-  Number(cfg.photoSimilarityThreshold ?? 0.5) || 0));
+  Number(cfg.photoSimilarityThreshold ?? 0.75) || 0));
+cfg.dhashPhotoSimilarityThreshold = Math.min(1, Math.max(0,
+  Number(cfg.dhashPhotoSimilarityThreshold ?? 0.6) || 0));
 for (const k of ['offlineMs', 'offlineKickMs', 'radarRadiusM',
 'intuitionIntervalMs', 'intuitionDurationMs']) {
 cfg[k] = Number(cfg[k]) > 0 ? Number(cfg[k]) : DEFAULT_CONFIG[k];
@@ -971,11 +976,20 @@ if (photo.length < 100 || photo.length > 1_500_000 ||
 !/^[A-Za-z0-9+/=\s]+$/.test(photo)) {
 return json(res, 400, { error: '照片格式錯誤或過大，請重拍'});
 }
-// 有參考照片時驗證 dHash 相似度（前端計算、伺服器依門檻判定）
+// 有參考照片時驗證照片相似度（前端計算、伺服器依 method 選門檻判定）：
+// mobilenet = MobileNet embedding cosine（門檻 photoSimilarityThreshold，
+// 預設 0.75）；dhash = 模型載入失敗時的 fallback（門檻 0.6）。
+// 未知／缺漏 method 直接拒絕，避免亂填 method 繞過門檻。
 if (referencePhotoPath(cp.id)) {
+const method = body.method;
+if (method !== 'mobilenet' && method !== 'dhash') {
+return json(res, 400, { error: '照片辨識方式不正確，請重新整理頁面後再打卡' });
+}
 similarity = Number(body.similarity);
-const threshold = room.config.photoSimilarityThreshold;
-if (!Number.isFinite(similarity)) {
+const threshold = method === 'mobilenet'
+? room.config.photoSimilarityThreshold
+: room.config.dhashPhotoSimilarityThreshold;
+if (!Number.isFinite(similarity) || similarity < -1 || similarity > 1) {
 return json(res, 400, { error: '照片相似度計算失敗，請重拍', threshold });
 }
 if (similarity < threshold) {
