@@ -439,6 +439,26 @@ let compassListening = false, lastCompassAt = 0, compassFallbackTimer = null;
 let lastGpsForHeading = null, compassBtn = null;
 // 開局抽籤揭曉計時器（名字輪播 → 翻牌揭曉自己角色）
 let drawShuffleTimer = null, drawRevealTimer = null, drawCloseTimer = null;
+let drawFlipped = false;
+// 以下狀態宣告全部集中在檔案前面：render()/clearSessionToHome() 等
+// hoisted 函式可能在後段程式執行前就被早期註冊的 handler 呼叫，
+// let/const 若宣告在後面會 TDZ（Cannot access ... before initialization）。
+let sessionCheckAt = 0, sessionCheckInFlight = false;
+// 拍照打卡 / MobileNet（CDN 版本固定）
+const TFJS_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+const MOBILENET_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
+let camStream = null, capturedPhoto = null, capturedHash = null, capturedCanvas = null;
+let mobilenetModel = null, mobilenetPromise = null, mobilenetFailed = false;
+const refSourceCache = {};    // missionId -> Promise<canvas|null>（參考照）
+const refEmbeddingCache = {}; // missionId -> Promise<Float32Array|null>
+let hostConfirmResolve = null;
+// 聊天 DOM 節點快取（只 append 新訊息，避免重建 <audio> 中斷語音播放）
+const chatNodeCache = new Map();
+let chatRenderedChannel = null, chatRenderedIds = [];
+// 語音訊息錄音
+let recorder = null, recChunks = [], recStart = 0, recTimer = null;
+let voiceHeld = false; // finger still down while getUserMedia resolves
+const voiceBtn = $('voiceBtn');
 
 const QUICK = {
   all: ['就這？', '抓不到啦', '下一個就是你', '我還活著！'],
@@ -486,7 +506,7 @@ function clearSessionToHome(message) {
       map.removeLayer(hunterCheckpointLayer); hunterCheckpointLayer = null;
     }
   }
-  if (typeof chatNodeCache !== 'undefined') chatNodeCache.clear();
+  chatNodeCache.clear();
   chatRenderedChannel = null; chatRenderedIds = [];
   document.body.dataset.role = '';
   $('viewHome').classList.remove('hidden');
@@ -609,7 +629,6 @@ function enterRoom(initialState) {
       { token: session.token, type: 'heartbeat' }).catch(() => {});
   }, 10000);
 }
-let sessionCheckAt = 0, sessionCheckInFlight = false;
 async function verifySessionAfterSseError() {
   // EventSource errors do not expose the HTTP status. After a server
   // restart the room is gone and reconnects get 404 forever, so probe the
@@ -934,7 +953,6 @@ async function toggleHeadingMode() {
 // 自動翻開；正面是獵人紅卡／逃跑者綠卡，停留約 2 秒後進入躲藏期
 // （翻開後再點一下可直接進入）。以 code+startedAt 記住已看過，
 // 重連／被感染都不會重播；開局超過 10 秒才連上的人不補播。
-let drawFlipped = false;
 function closeDraw() {
   clearInterval(drawShuffleTimer); clearTimeout(drawRevealTimer);
   clearTimeout(drawCloseTimer);
@@ -1227,12 +1245,6 @@ async function doCheckin(simulate) {
 // 動態載入 CDN，不擋首頁；載入失敗／逾時 fallback 回 dHash（門檻 0.6，
 // method='dhash'，白天行為同舊版，夜間較弱）。
 // CDN 版本固定：@tensorflow/tfjs 4.22.0 + @tensorflow-models/mobilenet 2.1.1
-const TFJS_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
-const MOBILENET_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
-let camStream = null, capturedPhoto = null, capturedHash = null, capturedCanvas = null;
-let mobilenetModel = null, mobilenetPromise = null, mobilenetFailed = false;
-const refSourceCache = {};    // missionId -> Promise<canvas|null>（參考照）
-const refEmbeddingCache = {}; // missionId -> Promise<Float32Array|null>
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const el = document.createElement('script');
@@ -1435,7 +1447,6 @@ $('infectConfirm').onclick = async () => {
 // suppress confirm() and return false immediately, so the button looked
 // dead ("按了沒反應"). Also render the returned state directly so the end
 // screen shows even if the SSE push is delayed/dropped.
-let hostConfirmResolve = null;
 function hostConfirm(title, text, okLabel) {
   $('hostConfirmTitle').textContent = title;
   $('hostConfirmText').textContent = text;
@@ -1522,8 +1533,6 @@ document.querySelectorAll('.tabs button').forEach(btn => {
 // chatBox.innerHTML on every state broadcast replaced the <audio> element
 // mid-playback, which stopped/reset voice messages (root cause of
 // "語音無法播放" while positions/radar kept pushing state).
-const chatNodeCache = new Map();
-let chatRenderedChannel = null, chatRenderedIds = [];
 function chatMsgNode(m) {
   const cached = chatNodeCache.get(m.id);
   if (cached) return cached;
@@ -1600,9 +1609,6 @@ $('sendBtn').onclick = () => { sendChat($('chatInput').value); $('chatInput').va
 $('chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('sendBtn').click(); });
 
 // 語音訊息：按住錄音、放開送出（最長 15 秒）
-let recorder = null, recChunks = [], recStart = 0, recTimer = null;
-let voiceHeld = false; // finger still down while getUserMedia resolves
-const voiceBtn = $('voiceBtn');
 async function startRec(e) {
   e.preventDefault();
   if (voiceHeld) return;
