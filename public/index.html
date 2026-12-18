@@ -184,7 +184,7 @@
         <li>獵人介面是紅色、逃跑者介面是綠色；被感染的瞬間，你的介面會立刻變紅。</li>
         <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
         <li>獵人雷達：躲藏期結束後，最近的逃跑者在 100 公尺內時，獵人畫面會顯示「最近獵物約 XX 公尺」（四捨五入到十位數），只給距離、不給方向和位置；逃跑者看不到獵人距離，躲藏期也沒有雷達。</li>
-        <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 16 個打卡點（📍＋名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
+        <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 17 個打卡點（📍＋名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
         <li>獵人直覺（獵人劣勢補償）：連續 8 分鐘沒有任何人被感染，就會觸發「獵人直覺」——所有獵人在地圖上看到全部存活逃跑者當下位置的快照 10 秒（凍結位置、不是即時追蹤，10 秒後消失）。觸發時全體都會收到公布，逃跑者聽到就快換位置！有人被感染或觸發後，8 分鐘計時重新開始。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
         <li>遊戲結束後，結算畫面會顯示邀請碼並可複製邀請連結；房主可按「回到大廳，再來一局」，同一房間、同一邀請碼、原玩家不用重新加入，分數與角色重新計算。</li>
@@ -194,8 +194,8 @@
 
       <h3>📍 任務（逃跑者）</h3>
       <ul>
-        <li>每 5 分鐘抽一個任務點（共 16 個點，依你目前位置的距離加權抽：越遠機率越低，但仍有可能抽到）。</li>
-        <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。距離太遠、照片或相似度沒過都還不算失敗，任務時間內可無限重拍；只有時間到還沒成功才算任務失敗。</li>
+        <li>每 5 分鐘抽一個任務點（共 17 個點，依你目前位置的距離加權抽：越遠機率越低，但仍有可能抽到）。</li>
+        <li>5 分鐘內到任務點 40 公尺內，用遊戲內相機拍照打卡。照片用 AI 特徵比對（MobileNet，在你的手機上比對參考照，夜間也有效）；第一次進遊戲需下載辨識模型約十幾 MB，之後瀏覽器會快取。距離太遠、照片或相似度沒過都還不算失敗，任務時間內可無限重拍；只有時間到還沒成功才算任務失敗。</li>
         <li>成功 +100 分，只公布你的名字和照片，不公布位置，拍完快跑！</li>
         <li>打卡成功獎勵：你的地圖上會出現所有獵人當下位置的快照（只有你看得到，是打卡那一瞬間的位置、不會即時更新，下次打卡成功才換新）。</li>
         <li>失敗：你的即時位置暴露給獵人 60 秒。</li>
@@ -267,7 +267,7 @@
     <div id="oobBanner"></div>
     <div class="card hidden" id="hunterInfo">
       <div style="font-size:20px;font-weight:900">🧟 獵人巡邏中</div>
-      <p class="muted" style="margin:6px 0 0">你不用打卡。地圖上的 📍 是全部 16 個打卡點，逃跑者每 5 分鐘要去其中一個拍照——去這些地方附近埋伏巡邏！</p>
+      <p class="muted" style="margin:6px 0 0">你不用打卡。地圖上的 📍 是全部 17 個打卡點，逃跑者每 5 分鐘要去其中一個拍照——去這些地方附近埋伏巡邏！</p>
     </div>
     <div class="card" id="missionCard">
       <div class="muted">目前任務（5 分鐘內到達打卡）</div>
@@ -1048,7 +1048,9 @@ function render(s) {
     $('infectBtn').disabled = s.phase === 'hide';
     $('infectBtn').textContent = s.phase === 'hide'
       ? '🧟 躲藏期中，獵人還不能抓人' : '🧟 我被感染了';
-    $('checkinBtn').disabled = !s.me.mission;
+    // 逃跑者進遊戲就預載 AI 辨識模型（lazy load，不擋首頁；獵人不用）
+    if (s.me.role === 'runner') ensureMobileNet();
+    updateCheckinButton(s);
     // 獵人不用打卡：隱藏任務／拍照打卡 UI，改顯示巡邏提示卡
     $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
     $('hunterInfo').classList.toggle('hidden', s.me.role !== 'hunter');
@@ -1219,10 +1221,54 @@ async function doCheckin(simulate) {
 }
 
 // ---------- 拍照打卡（遊戲內相機，不允許相簿上傳） ----------
-let camStream = null, capturedPhoto = null, capturedHash = null;
-function stopCamera() {
-  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
-  $('camModal').style.display = 'none';
+// 照片辨識：MobileNetV2 embedding cosine similarity（前端計算、
+// 伺服器依 method 選門檻判定：mobilenet 0.75）。離線實測夜間同點
+// 0.805–0.880、隨機照最高 0.554。模型 lazy load：逃跑者進遊戲才
+// 動態載入 CDN，不擋首頁；載入失敗／逾時 fallback 回 dHash（門檻 0.6，
+// method='dhash'，白天行為同舊版，夜間較弱）。
+// CDN 版本固定：@tensorflow/tfjs 4.22.0 + @tensorflow-models/mobilenet 2.1.1
+const TFJS_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+const MOBILENET_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
+let camStream = null, capturedPhoto = null, capturedHash = null, capturedCanvas = null;
+let mobilenetModel = null, mobilenetPromise = null, mobilenetFailed = false;
+const refSourceCache = {};    // missionId -> Promise<canvas|null>（參考照）
+const refEmbeddingCache = {}; // missionId -> Promise<Float32Array|null>
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = resolve; el.onerror = reject;
+    document.head.appendChild(el);
+  });
+}
+function updateCheckinButton(s) {
+  const btn = $('checkinBtn');
+  const hasMission = !!(s && s.me && s.me.mission);
+  if (hasMission && !mobilenetModel && !mobilenetFailed && mobilenetPromise) {
+    btn.disabled = true;
+    btn.textContent = '⏳ AI 辨識模型準備中…';
+  } else {
+    btn.disabled = !hasMission;
+    btn.textContent = '📸 到達，拍照打卡';
+  }
+}
+function ensureMobileNet() {
+  if (mobilenetModel) return Promise.resolve(mobilenetModel);
+  if (mobilenetFailed) return Promise.resolve(null);
+  if (mobilenetPromise) return mobilenetPromise;
+  const load = (async () => {
+    if (!window.tf) await loadScript(TFJS_CDN);
+    if (!window.mobilenet) await loadScript(MOBILENET_CDN);
+    return window.mobilenet.load({ version: 2, alpha: 1.0 });
+  })();
+  // 25 秒還沒好就 fallback dHash，不要讓玩家卡在準備中（任務只有 5 分鐘）
+  const timeout = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error('mobilenet load timeout')), 25000));
+  mobilenetPromise = Promise.race([load, timeout])
+    .then(model => { mobilenetModel = model; return model; })
+    .catch(() => { mobilenetFailed = true; return null; })
+    .finally(() => { mobilenetPromise = null; updateCheckinButton(state); });
+  updateCheckinButton(state);
+  return mobilenetPromise;
 }
 function dhashFromSource(source, w, h) {
   const c = document.createElement('canvas'); c.width = 9; c.height = 8;
@@ -1235,16 +1281,57 @@ function dhashFromSource(source, w, h) {
   }
   return DHash.grayscaleToDHash(gray);
 }
-async function referenceSimilarity(missionId, photoHash) {
-  // 有參考照片才比對；沒有就回傳 null（伺服器直接接受照片）
-  try {
-    const r = await fetch('/api/references/' + missionId);
-    if (!r.ok) return null;
-    const blob = await r.blob();
-    const img = await createImageBitmap(blob);
-    const refHash = dhashFromSource(img, img.width, img.height);
-    return DHash.similarity(photoHash, refHash);
-  } catch (_) { return null; }
+function referenceSource(missionId) {
+  // 參考照只抓一次並快取成 canvas；沒有參考照回傳 null
+  if (!refSourceCache[missionId]) {
+    refSourceCache[missionId] = (async () => {
+      try {
+        const r = await fetch('/api/references/' + missionId);
+        if (!r.ok) return null;
+        const img = await createImageBitmap(await r.blob());
+        const c = document.createElement('canvas');
+        c.width = img.width; c.height = img.height;
+        c.getContext('2d').drawImage(img, 0, 0);
+        return c;
+      } catch (_) { return null; }
+    })();
+  }
+  return refSourceCache[missionId];
+}
+async function embeddingOf(model, source) {
+  const t = model.infer(source, true); // embedding（1280 維）
+  try { return Float32Array.from(await t.data()); }
+  finally { t.dispose(); }
+}
+function cosineSimilarity(a, b) {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i];
+  }
+  if (!na || !nb) return 0;
+  return Math.max(-1, Math.min(1, dot / (Math.sqrt(na) * Math.sqrt(nb))));
+}
+async function referenceSimilarity(missionId, photoHash, photoCanvas) {
+  // 回傳 { similarity, method }；沒有參考照片回傳 null（伺服器直接接受照片）
+  const ref = await referenceSource(missionId);
+  if (!ref) return null;
+  const model = await ensureMobileNet();
+  if (model && photoCanvas) {
+    try {
+      if (!refEmbeddingCache[missionId]) {
+        refEmbeddingCache[missionId] = embeddingOf(model, ref)
+          .catch(() => null);
+      }
+      const refEmb = await refEmbeddingCache[missionId];
+      if (refEmb) {
+        const photoEmb = await embeddingOf(model, photoCanvas);
+        return { similarity: cosineSimilarity(photoEmb, refEmb),
+          method: 'mobilenet' };
+      }
+    } catch (_) { /* 推論失敗就落到 dHash fallback */ }
+  }
+  const refHash = dhashFromSource(ref, ref.width, ref.height);
+  return { similarity: DHash.similarity(photoHash, refHash), method: 'dhash' };
 }
 $('checkinBtn').onclick = async () => {
   if (!state || !state.me.mission) return toast('目前沒有任務');
@@ -1274,6 +1361,7 @@ $('camShoot').onclick = () => {
   c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
   capturedPhoto = c.toDataURL('image/jpeg', 0.8).split(',')[1];
   capturedHash = dhashFromSource(c, c.width, c.height);
+  capturedCanvas = c;
   $('camPreview').src = 'data:image/jpeg;base64,' + capturedPhoto;
   $('camVideo').classList.add('hidden');
   $('camPreview').classList.remove('hidden');
@@ -1281,7 +1369,7 @@ $('camShoot').onclick = () => {
   $('camConfirmRow').classList.remove('hidden');
 };
 $('camRetake').onclick = () => {
-  capturedPhoto = null;
+  capturedPhoto = null; capturedCanvas = null;
   $('camVideo').classList.remove('hidden');
   $('camPreview').classList.add('hidden');
   $('camShoot').classList.remove('hidden');
@@ -1292,11 +1380,13 @@ $('camConfirm').onclick = async () => {
   if (!capturedPhoto || !state.me.mission) return;
   $('camConfirm').disabled = true;
   try {
-    const similarity = await referenceSimilarity(state.me.mission.id, capturedHash);
+    const sim = await referenceSimilarity(
+      state.me.mission.id, capturedHash, capturedCanvas);
     const data = await api('/api/rooms/' + session.code + '/action', {
       token: session.token, type: 'checkin',
       photo: capturedPhoto, photoHash: capturedHash,
-      similarity: similarity === null ? undefined : similarity,
+      similarity: sim === null ? undefined : sim.similarity,
+      method: sim === null ? undefined : sim.method,
     });
     stopCamera();
     toast('✅ 打卡成功 +100 分' +
