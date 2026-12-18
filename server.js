@@ -130,7 +130,7 @@ checkinRadiusM: 40,
 radarRadiusM: 100, // 獵人雷達：最近逃跑者在 100 公尺內時顯示距離（不給方向／位置）
 intuitionIntervalMs: 8 * 60 * 1000, // 獵人直覺：連續 8 分鐘沒抓到人觸發（獵人劣勢補償）
 intuitionDurationMs: 10 * 1000, // 獵人直覺快照顯示 10 秒（凍結位置，不是即時追蹤）
-photoSimilarityThreshold: 0.5, // 打卡照片 dHash 相似度門檻（有參考照片時）
+photoSimilarityThreshold: 0.6, // 打卡照片 dHash 相似度門檻（有參考照片時）
 outOfBoundsMs: 20 * 1000, // 連續在界外 20 秒判定出界
 outOfBoundsGraceMs: 60 * 1000, // 開局 60 秒內不判定出界（散開／定位穩定）
 outOfBoundsTickMs: 10 * 1000, // 判定出界後每 10 秒扣一次分
@@ -149,7 +149,7 @@ checkinRadiusM: 40,
 radarRadiusM: 100,
 intuitionIntervalMs: 30 * 1000, // 快速測試：30 秒沒抓到人觸發獵人直覺
 intuitionDurationMs: 5 * 1000,
-photoSimilarityThreshold: 0.5,
+photoSimilarityThreshold: 0.6,
 outOfBoundsMs: 5 * 1000,
 outOfBoundsGraceMs: 0,
 outOfBoundsTickMs: 2 * 1000,
