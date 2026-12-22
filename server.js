@@ -194,6 +194,8 @@ survivalOnlineMs: 0, survivalCreditedIntervals: 0, survivalLastAccountedAt: null
 scores: { mission: 0, survival: 0, infection: 0, wipeoutBonus: 0, survivorBonus: 0, penalty: 0},
 outSince: null, outLevel: 0, outNextDeductAt: null, // 出界計時／遞增扣分階級／下次扣分時間
 missionsDone: 0, infections: 0,
+modelReady: false, // AI 辨識模型下載完成（大廳顯示準備狀態）
+waiting: false, // 大廳按了「等一下」
 clients: new Set(), // SSE responses
 };
 }
@@ -427,6 +429,7 @@ offline: displayOffline(room, p, t),
 score: totalScore(p), scores: p.scores,
 missionsDone: p.missionsDone, infections: p.infections,
 exposed:!!(p.exposedUntil && p.exposedUntil > now()),
+modelReady:!!p.modelReady, waiting:!!p.waiting,
 outOfBounds: p.outSince !== null,
 };
 }
@@ -573,6 +576,7 @@ function resetRoomToLobby(room) {
 const t = now();
 room.status = 'lobby';
 room.startedAt = null;
+for (const pl of room.players.values()) pl.waiting = false;
 room.hideEndsAt = null;
 room.huntStarted = false;
 room.endsAt = null;
@@ -868,7 +872,24 @@ touchPlayer(room, existing); // reconnect within kick window: identity/score pre
 return json(res, 200, { code: room.code, playerId: existing.id,
 token: existing.token, state: stateFor(room, existing)});
 }
-if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始，無法加入'});
+if (room.status!== 'lobby') {
+  // 重新整理／換瀏覽器後憑證遺失：同名且目前離線的玩家可以把身分
+  // 認領回來（換發新 token），不用整局重開。在線中的玩家不能被認領，
+  // 避免別人冒名接管。
+  const reclaimName = String(body.name || '').trim();
+  if (body.reclaim && reclaimName) {
+    const target = [...room.players.values()].find(pl =>
+      pl.name === reclaimName && pl.clients.size === 0);
+    if (target) {
+      target.token = crypto.randomBytes(16).toString('hex');
+      touchPlayer(room, target);
+      announce(room, `${target.name} 重新連線了`);
+      return json(res, 200, { code: room.code, playerId: target.id,
+        token: target.token, state: stateFor(room, target)});
+    }
+  }
+  return json(res, 409, { error: '遊戲已經開始，無法加入（若是重新整理被跳出，請用原本的名字再加入一次）'});
+}
 if (!body.name ||!String(body.name).trim()) return json(res, 400, { error: '請輸入名字'});
 const player = makePlayer(body.name, false);
 room.players.set(player.id, player);
@@ -915,6 +936,12 @@ if (!player) return json(res, 401, { error: '無效的玩家憑證', code: 'INVA
 if (!player.isHost) return json(res, 403, { error: '只有房主可以開始遊戲'});
 if (room.status!== 'lobby') return json(res, 409, { error: '遊戲已經開始'});
 if (room.players.size < 2) return json(res, 400, { error: '至少需要 2 位玩家'});
+const notReady = [...room.players.values()].filter(pl => !pl.modelReady);
+if (notReady.length) return json(res, 409,
+{ error: '還有玩家 AI 模型下載中：' + notReady.map(pl => pl.name).join('、')});
+const waiting = [...room.players.values()].filter(pl => pl.waiting);
+if (waiting.length) return json(res, 409,
+{ error: waiting.map(pl => pl.name).join('、') + ' 說你們再等等'});
 touchPlayer(room, player);
 startGame(room);
 return json(res, 200, { state: stateFor(room, player)});
@@ -929,6 +956,15 @@ touchPlayer(room, player, t);
 
 switch (body.type) {
 case 'heartbeat': {
+return json(res, 200, { ok: true });
+}
+case 'waitToggle': {
+player.waiting = !player.waiting;
+broadcast(room);
+return json(res, 200, { ok: true, waiting: player.waiting });
+}
+case 'modelReady': {
+if (!player.modelReady) { player.modelReady = true; broadcast(room); }
 return json(res, 200, { ok: true });
 }
 case 'position': {

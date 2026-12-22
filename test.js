@@ -17,10 +17,24 @@ function check(name, cond, extra) {
   if (cond) { passed++; console.log('  ✓', name); }
   else { failed++; console.log('  ✗', name, extra ? JSON.stringify(extra) : ''); }
 }
-async function post(path, body) {
+const knownTokens = {}; // code -> Set(token)，測試用來模擬模型下載完成
+async function rawPost(path, body) {
   const r = await fetch(BASE + path, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   return { status: r.status, data: await r.json().catch(() => ({})) };
+}
+async function post(path, body) {
+  const m = path.match(/^\/api\/rooms\/([^/]+)\/start$/);
+  if (m && knownTokens[m[1]]) {
+    for (const tk of knownTokens[m[1]]) {
+      await rawPost(`/api/rooms/${m[1]}/action`, { token: tk, type: 'modelReady' });
+    }
+  }
+  const res = await rawPost(path, body);
+  if (res.data && res.data.code && res.data.token) {
+    (knownTokens[res.data.code] ||= new Set()).add(res.data.token);
+  }
+  return res;
 }
 async function getState(code, token) {
   const r = await fetch(`${BASE}/api/rooms/${code}/state?token=${token}`);
@@ -409,6 +423,9 @@ async function realCheckin(code, token) {
       const room3 = await post2('/api/rooms', { name: 'C', durationMin: 60, fast: true,
         config: { hideMs: 0, missionMs: 60000 } });
       const joinD = await post2(`/api/rooms/${room3.data.code}/join`, { name: 'D' });
+      for (const tk of [room3.data.token, joinD.data.token]) {
+        await post2(`/api/rooms/${room3.data.code}/action`, { token: tk, type: 'modelReady' });
+      }
       await post2(`/api/rooms/${room3.data.code}/start`, { token: room3.data.token });
       const toks = [room3.data.token, joinD.data.token];
       let runnerTok = null, runnerMission = null;
@@ -1063,7 +1080,7 @@ async function realCheckin(code, token) {
     homeText.includes('AI 特徵比對') &&
     homeText.includes('@tensorflow/tfjs@4.22.0') &&
     homeText.includes('@tensorflow-models/mobilenet@2.1.1') &&
-    homeText.includes('AI 辨識模型準備中') &&
+    homeText.includes('AI 準備中') &&
     homeText.includes("method: 'mobilenet'") &&
     homeText.includes("method: 'dhash'"));
   check('首頁含複製邀請按鈕與 invite.js',
