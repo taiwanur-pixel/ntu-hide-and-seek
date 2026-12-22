@@ -244,6 +244,8 @@
       <div class="muted" style="text-align:center;margin-top:8px" id="lobbyInfo"></div>
     </div>
     <div class="card"><h2>玩家</h2><div id="lobbyPlayers"></div></div>
+    <button id="waitBtn" class="secondary" style="width:100%">🐢 等一下</button>
+    <div style="height:8px"></div>
     <button id="startBtn" style="width:100%" class="hidden">開始遊戲</button>
     <p class="muted" id="waitHost">等待房主開始遊戲…</p>
     <div class="card hidden" id="hostLobbyControls" style="margin-top:36px">
@@ -441,6 +443,7 @@ let sessionCheckAt = 0, sessionCheckInFlight = false;
 const TFJS_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
 const MOBILENET_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
 let camStream = null, capturedPhoto = null, capturedHash = null, capturedCanvas = null;
+let capturedSimPromise = null; // 拍完定格後背景辨識，送出時直接等它
 let mobilenetModel = null, mobilenetPromise = null, mobilenetFailed = false;
 const refSourceCache = {};    // missionId -> Promise<canvas|null>（參考照）
 const refEmbeddingCache = {}; // missionId -> Promise<Float32Array|null>
@@ -589,7 +592,7 @@ $('createBtn').onclick = async () => {
     const name = $('hostName').value.trim() || '房主';
     const data = await api('/api/rooms', { name,
       durationMin: Number($('durationSel').value), fast: $('fastChk').checked });
-    session = { code: data.code, token: data.token }; saveSession();
+    session = { code: data.code, token: data.token, name }; saveSession();
     enterRoom(data.state);
   } catch (e) { toast(e.message); }
 };
@@ -599,9 +602,14 @@ $('joinBtn').onclick = async () => {
     const name = $('joinName').value.trim();
     if (!code || !name) return toast('請輸入名字和邀請碼');
     const data = await api('/api/rooms/' + code + '/join', { name });
-    session = { code: data.code, token: data.token }; saveSession();
+    session = { code: data.code, token: data.token, name }; saveSession();
     enterRoom(data.state);
   } catch (e) { toast(e.message); }
+};
+$('waitBtn').onclick = async () => {
+  try { await api('/api/rooms/' + session.code + '/action',
+    { token: session.token, type: 'waitToggle' }); }
+  catch (e) { toast(e.message); }
 };
 $('startBtn').onclick = async () => {
   try { await api('/api/rooms/' + session.code + '/start', { token: session.token }); }
@@ -988,11 +996,12 @@ function roleTag(role) {
   if (role === 'runner') return '<span class="tag runner">逃跑者</span>';
   return '';
 }
-function playerRows(players, canKick) {
+function playerRows(players, canKick, showReady) {
   return players.map(p =>
     '<div class="player"><span>' + escapeHtml(p.name) +
     (p.isHost ? ' 👑' : '') + ' ' + roleTag(p.role) +
     (p.offline ? ' 📴離線' : '') +
+    (showReady ? (p.waiting ? ' 🐢你們再等等' : (p.modelReady ? ' ✅已準備' : ' ⏳模型下載中')) : '') +
     (p.exposed ? ' ⚠️暴露中' : '') + (p.outOfBounds ? ' 🚧界外' : '') + '</span>' +
     '<span><b>' + p.score + ' 分</b>' +
     (canKick && !p.isHost
@@ -1029,12 +1038,25 @@ function render(s) {
   }
 
   if (s.status === 'lobby') {
+    // 大廳就先下載 AI 模型，下載完回報伺服器，玩家列表顯示誰還沒準備好，
+    // 房主可以等大家都 ✅ 再開始。
+    ensureMobileNet();
     $('roomCode').textContent = s.code;
     $('lobbyInfo').textContent = '一局 ' + s.durationMin + ' 分鐘' +
       (s.fast ? '・快速測試模式' : '') + '・目前 ' + s.players.length + ' 人';
-    $('lobbyPlayers').innerHTML = playerRows(s.players, s.me.isHost);
+    $('lobbyPlayers').innerHTML = playerRows(s.players, s.me.isHost, true);
     $('hostLobbyControls').classList.toggle('hidden', !s.me.isHost);
     $('startBtn').classList.toggle('hidden', !s.me.isHost);
+    const notReady = s.players.filter(pl => !pl.modelReady).length;
+    const waitingNames = s.players.filter(pl => pl.waiting).map(pl => pl.name);
+    $('startBtn').disabled = notReady > 0 || waitingNames.length > 0;
+    $('startBtn').textContent = waitingNames.length > 0
+      ? '🐢 ' + waitingNames.join('、') + ' 說你們再等等'
+      : (notReady > 0
+        ? '⏳ 等大家準備好（還有 ' + notReady + ' 人模型下載中）'
+        : '▶️ 開始遊戲');
+    const meWaiting = !!(s.players.find(pl => pl.id === s.me.id) || {}).waiting;
+    $('waitBtn').textContent = meWaiting ? '✅ 我好了' : '🐢 等一下';
     $('waitHost').classList.toggle('hidden', s.me.isHost);
   }
 
@@ -1229,8 +1251,10 @@ function updateCheckinButton(s) {
   const btn = $('checkinBtn');
   const hasMission = !!(s && s.me && s.me.mission);
   if (hasMission && !mobilenetModel && !mobilenetFailed && mobilenetPromise) {
-    btn.disabled = true;
-    btn.textContent = '⏳ AI 辨識模型準備中…';
+    // 模型還在下載也先讓玩家拍照：拍完定格後辨識在背景跑，
+    // 不要把按鈕鎖住讓人以為按不下去。
+    btn.disabled = false;
+    btn.textContent = '📸 到達，拍照打卡（AI 準備中）';
   } else {
     btn.disabled = !hasMission;
     btn.textContent = '📸 到達，拍照打卡';
@@ -1251,6 +1275,12 @@ function ensureMobileNet() {
   mobilenetPromise = Promise.race([load, timeout])
     .then(model => { mobilenetModel = model; return model; })
     .catch(() => { mobilenetFailed = true; return null; })
+    .then(model => {
+      // 下載成功或失敗（fallback dHash）都算準備好，回報大廳顯示。
+      if (session) api('/api/rooms/' + session.code + '/action',
+        { token: session.token, type: 'modelReady' }).catch(() => {});
+      return model;
+    })
     .finally(() => { mobilenetPromise = null; updateCheckinButton(state); });
   updateCheckinButton(state);
   return mobilenetPromise;
@@ -1352,9 +1382,18 @@ $('camShoot').onclick = () => {
   $('camPreview').classList.remove('hidden');
   $('camShoot').classList.add('hidden');
   $('camConfirmRow').classList.remove('hidden');
+  // 畫面已定格，辨識在背景先跑；按送出時多半已經算完。
+  if (state && state.me.mission) {
+    $('camInfo').textContent = '⏳ 照片辨識中…可以直接按送出打卡';
+    capturedSimPromise = referenceSimilarity(
+      state.me.mission.id, capturedHash, capturedCanvas)
+      .then(sim => { $('camInfo').textContent = ''; return sim; })
+      .catch(() => null);
+  }
 };
 $('camRetake').onclick = () => {
-  capturedPhoto = null; capturedCanvas = null;
+  capturedPhoto = null; capturedCanvas = null; capturedSimPromise = null;
+  $('camInfo').textContent = '';
   $('camVideo').classList.remove('hidden');
   $('camPreview').classList.add('hidden');
   $('camShoot').classList.remove('hidden');
@@ -1365,8 +1404,10 @@ $('camConfirm').onclick = async () => {
   if (!capturedPhoto || !state.me.mission) return;
   $('camConfirm').disabled = true;
   try {
-    const sim = await referenceSimilarity(
-      state.me.mission.id, capturedHash, capturedCanvas);
+    $('camConfirm').textContent = '⏳ 辨識送出中…';
+    const sim = capturedSimPromise ? await capturedSimPromise
+      : await referenceSimilarity(
+          state.me.mission.id, capturedHash, capturedCanvas);
     const data = await api('/api/rooms/' + session.code + '/action', {
       token: session.token, type: 'checkin',
       photo: capturedPhoto, photoHash: capturedHash,
@@ -1382,7 +1423,7 @@ $('camConfirm').onclick = async () => {
     // 任務時間內可無限重拍（或取消後靠近一點再拍）。
     $('camInfo').textContent = '❌ ' + e.message + '（任務時間內可無限重拍）';
     toast(e.message);
-  } finally { $('camConfirm').disabled = false; }
+  } finally { $('camConfirm').disabled = false; $('camConfirm').textContent = '送出打卡'; }
 };
 $('infectBtn').onclick = () => {
   $('catcherFallback').classList.add('hidden');
@@ -1646,7 +1687,23 @@ voiceBtn.addEventListener('contextmenu', e => e.preventDefault());
     const data = await r.json().catch(() => ({}));
     if (session !== requestSession) return;
     if (!r.ok) {
-      if (isStaleSessionResponse(r.status, data, path,
+      if (r.status === 401 && requestSession.name) {
+        // 憑證失效但房間還在（例如換瀏覽器／清了快取）：
+        // 用原本名字把自己的玩家身分認領回來，不用重開一局。
+        try {
+          const jr = await fetch('/api/rooms/' + requestSession.code + '/join', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: requestSession.name, reclaim: true }) });
+          const jd = await jr.json().catch(() => ({}));
+          if (jr.ok && jd.token) {
+            session = { code: jd.code, token: jd.token, name: requestSession.name };
+            saveSession(); enterRoom(jd.state);
+            toast('已重新連回遊戲');
+            return;
+          }
+        } catch (_) {}
+        expireStaleSession();
+      } else if (isStaleSessionResponse(r.status, data, path,
           { token: requestSession.token }, requestSession)) {
         expireStaleSession();
       } else {
