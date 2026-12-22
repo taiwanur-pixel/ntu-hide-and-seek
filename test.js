@@ -27,6 +27,16 @@ async function getState(code, token) {
   return (await r.json()).state;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function realCheckin(code, token) {
+  const st = await getState(code, token);
+  const m = st.me.mission;
+  await post(`/api/rooms/${code}/action`,
+    { token, type: 'position', lat: m.lat, lng: m.lng });
+  return post(`/api/rooms/${code}/action`,
+    { token, type: 'checkin', photo: Buffer.alloc(2000, 9).toString('base64'),
+      method: 'mobilenet', similarity: 0.9 });
+}
+
 
 (async () => {
   // dHash 單元檢查
@@ -417,7 +427,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         noRefCheckin.data.state.me.scores.mission === 100, noRefCheckin);
       const simCheckin = await post2(`/api/rooms/${room3.data.code}/action`,
         { token: runnerTok, type: 'checkin', simulate: true });
-      check('模擬打卡測試按鈕仍可跳過拍照', simCheckin.status === 200, simCheckin);
+      check('simulate 已移除：無照片打卡被拒', simCheckin.status === 400, simCheckin);
     } finally { server2.kill(); }
 
 
@@ -445,7 +455,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     let oobState = await getState(code4, oobRunner.token);
     check('界內位置不觸發出界警告', oobState.me.outSince === null && !oobState.me.outDeadline);
     for (let i = 0; i < 10; i++) {
-      await post(`/api/rooms/${code4}/action`, { token: oobRunner.token, type: 'checkin', simulate: true });
+      await realCheckin(code4, oobRunner.token);
     }
     oobState = await getState(code4, oobRunner.token);
     check('出界測試前先累積 1000 分', oobState.me.score === 1000, oobState.me.score);
@@ -565,8 +575,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const [snapRunner, snapOther] = snap.runners;
     await post(`/api/rooms/${snap.code}/action`,
       { token: snap.hunters[0].token, type: 'position', lat: 25.0180, lng: 121.5400 });
-    const snapCheckin = await post(`/api/rooms/${snap.code}/action`,
-      { token: snapRunner.token, type: 'checkin', simulate: true });
+    const snapCheckin = await realCheckin(snap.code, snapRunner.token);
     const snap1 = snapCheckin.data.state.me.hunterSnapshot;
     check('打卡成功者拿到獵人快照（含時間戳）', !!snap1 &&
       typeof snap1.at === 'number' && snap1.hunters.length === 1 &&
@@ -584,8 +593,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const snapFrozen = (await getState(snap.code, snapRunner.token)).me.hunterSnapshot;
     check('快照凍結不即時更新', !!snapFrozen && snapFrozen.at === snap1.at &&
       snapFrozen.hunters.length === 1 && snapFrozen.hunters[0].lat === 25.0180, snapFrozen);
-    const snapCheckin2 = await post(`/api/rooms/${snap.code}/action`,
-      { token: snapRunner.token, type: 'checkin', simulate: true });
+    const snapCheckin2 = await realCheckin(snap.code, snapRunner.token);
     const snap2 = snapCheckin2.data.state.me.hunterSnapshot;
     check('下次打卡成功換新快照（兩位獵人新位置）', !!snap2 &&
       snap2.at >= snap1.at && snap2.hunters.length === 2 &&
@@ -693,8 +701,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       remainingPlayers[rematchStates.findIndex(x => x.me.role === 'hunter')];
     const rematchRunners = remainingPlayers.filter((x, i) =>
       rematchStates[i].me.role === 'runner');
-    await post(`/api/rooms/${hostCode}/action`,
-      { token: rematchRunners[0].token, type: 'checkin', simulate: true });
+    await realCheckin(hostCode, rematchRunners[0].token);
     await post(`/api/rooms/${hostCode}/action`, { token: rematchRunners[0].token,
       type: 'chat', channel: 'runner', text: '上一局逃跑者秘密' });
     await post(`/api/rooms/${hostCode}/action`, { token: rematchRunners[0].token,
@@ -815,8 +822,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       survivalMs: 1000, offlineMs: 800, offlineKickMs: 60000 });
     const offTarget = offA.runners.find(x => x.id !== offA.host.id);
     const offObserver = offA.runners.find(x => x.id !== offTarget.id);
-    await post(`/api/rooms/${offA.code}/action`,
-      { token: offTarget.token, type: 'checkin', simulate: true }); // +100, then go silent
+    await realCheckin(offA.code, offTarget.token); // +100, then go silent
     await waitKeepingActive(offA.code,
       [offA.hunters[0].token, offObserver.token], 2600);
     let offView = await getState(offA.code, offObserver.token);

@@ -961,7 +961,6 @@ let photo = null, similarity = null;
 // Failed GPS/photo/similarity checks below only reject this attempt:
 // the mission stays active, so the runner may retake/retry unlimited
 // times until the mission deadline. Only expiry causes exposure.
-if (!body.simulate) {
 // 正式打卡：GPS 40 公尺內 + 遊戲內相機即時拍照（前端不允許相簿上傳）
 if (!player.pos) return json(res, 400, { error: '尚未取得定位'});
 const d = haversineM(player.pos, cp);
@@ -996,7 +995,6 @@ if (similarity < threshold) {
 return json(res, 400, {
 error: `照片相似度 ${Math.round(similarity * 100)}%，需要至少 ${Math.round(threshold * 100)}%。任務尚未失敗，可換個角度無限重拍`,
 similarity, threshold });
-}
 }
 }
 player.scores.mission += 100;
