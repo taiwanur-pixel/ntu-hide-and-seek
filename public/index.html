@@ -148,7 +148,7 @@
 <body>
 <div id="toast"></div>
 <div class="wrap">
-  <h1>🧟 台大校園感染躲貓貓</h1>
+  <h1>🧟 台大校園感染躲貓貓 <span id="titleRoomCode" class="muted" style="font-size:16px"></span></h1>
 
   <!-- 首頁 -->
   <section id="viewHome">
@@ -505,6 +505,7 @@ function clearSessionToHome(message) {
   chatNodeCache.clear();
   chatRenderedChannel = null; chatRenderedIds = [];
   document.body.dataset.role = '';
+  $('titleRoomCode').textContent = '';
   $('viewHome').classList.remove('hidden');
   $('viewLobby').classList.add('hidden');
   $('viewGame').classList.add('hidden');
@@ -1016,6 +1017,7 @@ function escapeHtml(s) {
 
 function render(s) {
   state = s; render._at = Date.now();
+  $('titleRoomCode').textContent = s.code ? '(' + s.code + ')' : '';
   tickHud._offset = s.serverNow - render._at;
   // 角色主題：獵人紅、逃跑者綠、大廳中性；被感染立刻變紅。
   document.body.dataset.role =
@@ -1366,6 +1368,12 @@ $('checkinBtn').onclick = async () => {
   $('camInfo').textContent = '';
   $('camModal').style.display = 'flex';
 };
+function stopCamera() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  $('camVideo').srcObject = null;
+  $('camModal').style.display = 'none';
+  capturedPhoto = null; capturedCanvas = null; capturedSimPromise = null;
+}
 $('camCancel').onclick = stopCamera;
 $('camShoot').onclick = () => {
   const video = $('camVideo');
