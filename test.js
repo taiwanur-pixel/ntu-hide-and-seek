@@ -143,7 +143,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // 參考照片：每個任務點都放一張（內容不重要，伺服器只檢查存在與否）
   const refDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ntu-refs-'));
   for (const id of ['library','fuzhong','lake','farm','gym','eso','soclib','maingate',
-    'crescent','xinsheng','law','management1']) {
+    'crescent','xinsheng','law','lixian']) {
     fs.writeFileSync(path.join(refDir, id + '.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   }
   const server = spawn('node', ['server.js'],
@@ -192,7 +192,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // refDir has photos for 12 of 17 checkpoints; mission payload must carry
     // referenceUrl only when that checkpoint's photo file exists.
     const withPhoto = new Set(['library','fuzhong','lake','farm','gym','eso',
-      'soclib','maingate','crescent','xinsheng','law','management1']);
+      'soclib','maingate','crescent','xinsheng','law','lixian']);
     check('任務 payload referenceUrl 與參考照存在與否一致',
       states.filter(s => s.me.role === 'runner').every(s =>
         withPhoto.has(s.me.mission.id)

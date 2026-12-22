@@ -30,17 +30,17 @@ function referencePhotoUrl(checkpointId) {
 const CHECKPOINTS = [
 { id: 'library', name: '總圖書館', lat: 25.017631, lng: 121.540100, photoGuide: '站在總圖前廣場，拍到建築正面'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'fuzhong', name: '椰林大道傅鐘', lat: 25.017131, lng: 121.536683, photoGuide: '拍到傅鐘本體＋椰林大道背景'},
-{ id: 'lake', name: '醉月湖', lat: 25.01860, lng: 121.53690, photoGuide: '站在湖邊拍到湖面＋涼亭或對岸建築'},
+{ id: 'lake', name: '醉月湖', lat: 25.020444, lng: 121.537217, photoGuide: '站在湖邊拍到湖面＋涼亭或對岸建築'},
 { id: 'farm', name: '舟山路農場', lat: 25.016522, lng: 121.540344, photoGuide: '拍到農場入口或溫室／田地'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'gym', name: '綜合體育館（新體）', lat: 25.021547, lng: 121.535897, photoGuide: '拍到體育館正面或招牌'},
 { id: 'oldgym', name: '舊體', lat: 25.019764, lng: 121.535897, photoGuide: '拍到舊體正面與草坪上的 NTU 字樣'}, // 2026-12-18 新增，座標以參考照 GPS 校正
 { id: 'eso', name: '工科海洋系館門口', lat: 25.017236, lng: 121.542481, photoGuide: '拍到系館門口或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'soclib', name: '社會科學院圖書館', lat: 25.019881, lng: 121.542375, photoGuide: '拍到圖書館入口或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'maingate', name: '台大校門口', lat: 25.016656, lng: 121.533675, photoGuide: '拍到校門口大門或「國立臺灣大學」字樣'},
-{ id: 'crescent', name: '新月台', lat: 25.01980, lng: 121.53480, photoGuide: '拍到新月台本體或周邊地標'},
-{ id: 'xinsheng', name: '新生教學館', lat: 25.01840, lng: 121.54360, photoGuide: '拍到教學館正面或招牌'},
+{ id: 'crescent', name: '新月台', lat: 25.018311, lng: 121.533950, photoGuide: '拍到新月台本體或周邊地標'},
+{ id: 'xinsheng', name: '新生教學館', lat: 25.019806, lng: 121.538269, photoGuide: '拍到教學館正面或招牌'},
 { id: 'law', name: '法律學院', lat: 25.020450, lng: 121.543494, photoGuide: '拍到法律學院建築正面或招牌'}, // 座標以參考照 GPS 校正（2026-12-17）
-{ id: 'management1', name: '管學院第一大樓', lat: 25.01580, lng: 121.54350, photoGuide: '拍到管學院第一大樓正面或招牌'},
+{ id: 'lixian', name: '禮賢樓', lat: 25.014308, lng: 121.537475, photoGuide: '拍到禮賢樓招牌'},
 { id: 'women9', name: '女九餐廳', lat: 25.019353, lng: 121.539428, photoGuide: '拍到女九餐廳正面或招牌／入口'}, // 座標以參考照 GPS 校正（2026-12-17）
 { id: 'women1', name: '大一女（女生第一宿舍）', lat: 25.014906, lng: 121.535142, photoGuide: '拍到宿舍建築正面、入口或招牌'},
 { id: 'greenhouse', name: '綠色小屋', lat: 25.015375, lng: 121.535828, photoGuide: '拍到綠色小屋建築正面、入口或招牌'},
