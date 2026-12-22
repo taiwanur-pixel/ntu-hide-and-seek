@@ -184,7 +184,7 @@
         <li>獵人介面是紅色、逃跑者介面是綠色；被感染的瞬間，你的介面會立刻變紅。</li>
         <li>開局先有 2 分鐘躲藏期：逃跑者先散開躲好，獵人還不能抓人；躲藏期結束才公布出發並派第一個任務。</li>
         <li>獵人雷達：躲藏期結束後，最近的逃跑者在 100 公尺內時，獵人畫面會顯示「最近獵物約 XX 公尺」（四捨五入到十位數），只給距離、不給方向和位置；逃跑者看不到獵人距離，躲藏期也沒有雷達。</li>
-        <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 17 個打卡點（📍＋名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
+        <li>獵人不用做任務打卡：獵人畫面沒有任務卡，地圖上會標出全部 17 個打卡點（紅色小圓點，點一下看名稱），方便去逃跑者可能出沒的區域巡邏埋伏。</li>
         <li>獵人直覺（獵人劣勢補償）：一段隨機時間（約 2–14 分鐘、平均 8 分鐘，開局躲藏期就開始計時）沒有任何人被感染，就會觸發「獵人直覺」——所有獵人在地圖上看到全部存活逃跑者當下位置的快照 10 秒（凍結位置、不是即時追蹤，10 秒後消失）。觸發時全體都會收到公布，逃跑者聽到就快換位置！有人被感染或觸發後，重新抽一段隨機時間計時，沒人知道下一次什麼時候來。</li>
         <li>房主可以提前結束遊戲，也可以踢除玩家（被踢的逃跑者不算存活、也不算被感染）。</li>
         <li>遊戲結束後，結算畫面會顯示邀請碼並可複製邀請連結；房主可按「回到大廳，再來一局」，同一房間、同一邀請碼、原玩家不用重新加入，分數與角色重新計算。</li>
@@ -269,7 +269,7 @@
     <div id="oobBanner"></div>
     <div class="card hidden" id="hunterInfo">
       <div style="font-size:20px;font-weight:900">🧟 獵人巡邏中</div>
-      <p class="muted" style="margin:6px 0 0">你不用打卡。地圖上的 📍 是全部 17 個打卡點，逃跑者每 5 分鐘要去其中一個拍照——去這些地方附近埋伏巡邏！</p>
+      <p class="muted" style="margin:6px 0 0">你不用打卡。地圖上的紅色小圓點是全部 17 個打卡點（點一下看名稱），逃跑者每 5 分鐘要去其中一個拍照——去這些地方附近埋伏巡邏！</p>
     </div>
     <div class="card" id="missionCard">
       <div class="muted">目前任務（5 分鐘內到達打卡）</div>
@@ -802,11 +802,11 @@ function updateHunterCheckpoints(s) {
   if (hunterCheckpointLayer) return; // 已畫好，不重建
   hunterCheckpointLayer = L.layerGroup();
   for (const c of s.checkpoints) {
-    L.marker([c.lat, c.lng], {
-      icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12],
-        html: '<div style="font-size:20px;text-align:center">📍</div>' }),
-      keyboard: false,
-    }).bindTooltip('打卡點：' + c.name, { permanent: true, direction: 'top' })
+    // 只標小圓點不顯示名稱，地圖才不亂；點一下才看得到是哪個點
+    L.circleMarker([c.lat, c.lng], {
+      radius: 6, color: '#fff', weight: 2,
+      fillColor: '#f85149', fillOpacity: 0.9, keyboard: false,
+    }).bindTooltip(c.name, { direction: 'top' })
       .addTo(hunterCheckpointLayer);
   }
   hunterCheckpointLayer.addTo(map);
