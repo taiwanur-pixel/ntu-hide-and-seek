@@ -327,6 +327,22 @@ const aliveIds = new Set([...room.players.values()]
 return { at: room.intuitionSnapshot.at, until: room.intuitionSnapshot.until,
 runners: room.intuitionSnapshot.runners.filter(r => aliveIds.has(r.id)) };
 }
+// 獵人直覺間隔：常態分布平均 8 分鐘、標準差 3 分鐘，截斷在 2–14 分鐘
+// （使用者 2026-12-22 決定，取代固定 8 分鐘；計時從開局躲藏期就開始）。
+// 快速測試／config 明確給小間隔時用固定值，方便測試。
+function sampleIntuitionIntervalMs(cfg) {
+if (!cfg || cfg.intuitionIntervalMs < 120000) return cfg.intuitionIntervalMs;
+let u = 0, v = 0;
+while (!u) u = Math.random();
+while (!v) v = Math.random();
+const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+const minutes = Math.min(14, Math.max(2, 8 + z * 3));
+return Math.round(minutes * 60 * 1000);
+}
+function scheduleIntuition(room, t) {
+room.intuitionTimerStartedAt = t;
+room.intuitionNextAt = t + sampleIntuitionIntervalMs(room.config);
+}
 function triggerIntuition(room, t) {
 room.intuitionSnapshot = {
 at: t, until: t + room.config.intuitionDurationMs,
@@ -335,7 +351,7 @@ runners: [...room.players.values()]
 Number.isFinite(p.pos.lat) && Number.isFinite(p.pos.lng))
 .map(p => ({ id: p.id, name: p.name, lat: p.pos.lat, lng: p.pos.lng })),
 };
-room.intuitionTimerStartedAt = t; // reset: next trigger needs another full interval
+scheduleIntuition(room, t); // reset with a fresh random interval
 const sec = Math.round(room.config.intuitionDurationMs / 1000);
 announce(room, `🧠 獵人直覺觸發！獵人看到所有逃跑者位置快照 ${sec} 秒，逃跑者快移動！`);
 }
@@ -627,8 +643,8 @@ room.startedAt = t;
 room.hideEndsAt = t + Math.max(0, Number(room.config.hideMs) || 0);
 room.huntStarted = room.hideEndsAt <= t;
 room.intuitionSnapshot = null;
-// Intuition timer starts when hunting begins (immediately if no hide phase).
-room.intuitionTimerStartedAt = room.huntStarted ? t : null;
+// Intuition timer starts at game start, including the hide phase.
+scheduleIntuition(room, t);
 room.endsAt = t + room.durationMin * 60 * 1000;
 shuffled.forEach((p, i) => {
 // Defensive per-game reset (resetRoomToLobby already cleared these, but a
@@ -665,7 +681,7 @@ broadcast(room);
 function beginHunt(room, t) {
 if (room.status !== 'playing' || room.huntStarted) return;
 room.huntStarted = true;
-room.intuitionTimerStartedAt = room.hideEndsAt;
+// intuition timer already running since game start (hide phase counts)
 for (const p of room.players.values()) {
 if (p.role === 'hunter' && !p.hunterSince) p.hunterSince = room.hideEndsAt;
 if (p.role === 'runner' && !p.missionId && !p.exposedUntil) drawMission(room, p);
@@ -728,8 +744,8 @@ if (room.intuitionSnapshot && t >= room.intuitionSnapshot.until) {
 room.intuitionSnapshot = null;
 changed = true;
 }
-if (room.huntStarted && room.intuitionTimerStartedAt &&
-t - room.intuitionTimerStartedAt >= cfg.intuitionIntervalMs &&
+if (room.huntStarted && room.intuitionNextAt &&
+t >= room.intuitionNextAt &&
 [...room.players.values()].some(p => p.role === 'runner') &&
 [...room.players.values()].some(p => p.role === 'hunter')) {
 triggerIntuition(room, t); // announces + broadcasts
@@ -847,7 +863,7 @@ cfg[k] = Number(cfg[k]) > 0 ? Number(cfg[k]) : DEFAULT_CONFIG[k];
 return cfg; })(),
 players: new Map(), messages: [],
 startedAt: null, hideEndsAt: null, huntStarted: false, endsAt: null, endedAt: null, wipeout: false,
-intuitionTimerStartedAt: null, intuitionSnapshot: null,
+intuitionTimerStartedAt: null, intuitionNextAt: null, intuitionSnapshot: null,
 createdAt: now(),
 };
 const host = makePlayer(body.name, true);
@@ -877,9 +893,9 @@ if (room.status!== 'lobby') {
   // 認領回來（換發新 token），不用整局重開。在線中的玩家不能被認領，
   // 避免別人冒名接管。
   const reclaimName = String(body.name || '').trim();
-  if (body.reclaim && reclaimName) {
+  if (reclaimName) { // 手動用原名字加入也算認領，不用另外帶旗標
     const target = [...room.players.values()].find(pl =>
-      pl.name === reclaimName && pl.clients.size === 0);
+      pl.name === reclaimName && (pl.clients.size === 0 || now() - pl.lastActivityAt > 15000));
     if (target) {
       target.token = crypto.randomBytes(16).toString('hex');
       touchPlayer(room, target);
@@ -1086,7 +1102,7 @@ player.hunterSince = t;
 player.missionId = null; player.missionDeadline = null;
 player.exposedUntil = null; player.exposedTo = null;
 player.hunterSnapshot = null; // infected: snapshot reward cleared
-room.intuitionTimerStartedAt = t; // a catch resets the intuition timer
+scheduleIntuition(room, t); // a catch resets the intuition timer (fresh random interval)
 room.intuitionSnapshot = null; // and ends any active intuition snapshot
 for (const h of sharers) {
 h.scores.infection += share; h.infections += 1;
@@ -1189,4 +1205,4 @@ server.listen(PORT, () => {
 console.log(`台大校園感染躲貓貓 server listening on http://localhost:${PORT}`);
 });
 }
-module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick, splitShare, roundRadarM, nearestRunnerDistanceM };
+module.exports = { server, rooms, CHECKPOINTS, BOUNDARY, pointInPolygon, missionWeight, weightedPick, splitShare, roundRadarM, nearestRunnerDistanceM, sampleIntuitionIntervalMs };

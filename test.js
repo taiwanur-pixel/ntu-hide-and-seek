@@ -1129,7 +1129,7 @@ async function realCheckin(code, token) {
     homeText.includes('獵人不用做任務打卡'));
   check('首頁含獵人直覺橫幅與規則',
     homeText.includes('intuitionBanner') && homeText.includes('獵人直覺') &&
-    homeText.includes('連續 8 分鐘沒有任何人被感染') &&
+    homeText.includes('2–14 分鐘') &&
     homeText.includes('intuitionSnapshot'));
   check('首頁含電量與網路提醒',
     homeText.includes('20–40% 電量') && homeText.includes('帶行動電源') &&
