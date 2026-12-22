@@ -288,13 +288,6 @@
       <div id="fallbackList"></div>
     </div>
     <p class="muted" id="gpsInfo">定位中…</p>
-    <div class="card debug">
-      <div class="muted">🛠 測試用（桌機無 GPS 時）：點地圖設定模擬位置</div>
-      <div class="row" style="margin-top:8px">
-        <button id="simPosBtn">模擬位置＝任務點</button>
-        <button id="simCheckinBtn">模擬打卡（跳過距離）</button>
-      </div>
-    </div>
     <button id="infectBtn" class="danger" style="width:100%">🧟 我被感染了</button>
     <div class="card"><h2>玩家與分數</h2><div id="gamePlayers"></div></div>
   </section>
@@ -428,7 +421,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 let session = JSON.parse(localStorage.getItem('ntuHideSeek') || 'null'); // {code, token}
-let state = null, es = null, myPos = null, simPos = null;
+let state = null, es = null, myPos = null;
 let map = null, markers = {}, missionMarker = null, myMarker = null;
 let hunterCheckpointLayer = null; // 獵人專用：全部打卡點標記
 let currentChannel = 'all', lastSystemMsgId = null, wakeLock = null;
@@ -490,7 +483,7 @@ function isStaleSessionResponse(status, data, path, body, requestSession) {
 }
 function clearSessionToHome(message) {
   localStorage.removeItem('ntuHideSeek');
-  session = null; state = null; simPos = null;
+  session = null; state = null;
   lastSystemMsgId = null; currentChannel = 'all';
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
   if (es) { es.close(); es = null; }
@@ -671,7 +664,7 @@ function connectSSE() {
 // ---------- 定位 / 螢幕常亮 ----------
 function startGeolocation() {
   if (!navigator.geolocation) {
-    $('gpsInfo').textContent = '此瀏覽器不支援定位，請用下方測試按鈕模擬位置。';
+    $('gpsInfo').textContent = '此瀏覽器不支援定位，無法進行遊戲。';
     return;
   }
   navigator.geolocation.watchPosition(
@@ -699,7 +692,7 @@ function startGeolocation() {
     },
     err => {
       $('gpsInfo').textContent = '定位被拒絕或失敗（' + err.message +
-        '）。請允許定位權限，或用下方測試按鈕模擬位置。';
+        '）。請允許定位權限後重新整理。';
     },
     { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 });
 }
@@ -769,16 +762,6 @@ function initMap() {
     }
   });
   map.addControl(new LocateControl());
-  map.on('click', e => {
-    simPos = { lat: e.latlng.lat, lng: e.latlng.lng };
-    if (myPos && distM(myPos, simPos) >= 5) {
-      const h = Compass.gpsBearing(myPos, simPos);
-      if (h !== null) applyHeading(h, 'gps');
-    }
-    myPos = simPos;
-    $('gpsInfo').textContent = '🛠 模擬位置已設定（點地圖）';
-    lastPosSent = 0; sendPosition(simPos); updateMyMarker();
-  });
   if (state) for (const c of state.checkpoints) {
     L.circleMarker([c.lat, c.lng], { radius: 5, color: '#8b949e' })
       .addTo(map).bindTooltip(c.name);
@@ -1072,7 +1055,6 @@ function render(s) {
     // 獵人不用打卡：隱藏任務／拍照打卡 UI，改顯示巡邏提示卡
     $('missionCard').classList.toggle('hidden', s.me.role !== 'runner');
     $('hunterInfo').classList.toggle('hidden', s.me.role !== 'hunter');
-    $('simCheckinBtn').classList.toggle('hidden', s.me.role !== 'runner');
     updateHunterCheckpoints(s);
     if (s.me.role === 'hunter' && missionMarker && map) {
       map.removeLayer(missionMarker); missionMarker = null;
@@ -1229,15 +1211,6 @@ setInterval(() => {
 }, 500);
 
 // ---------- 遊戲動作 ----------
-async function doCheckin(simulate) {
-  // simulate = 測試按鈕，跳過距離與拍照（正式玩前應移除）
-  try {
-    await api('/api/rooms/' + session.code + '/action',
-      { token: session.token, type: 'checkin', simulate: !!simulate });
-    toast('✅ 打卡成功 +100 分，地圖上有獵人快照，快離開這裡！');
-  } catch (e) { toast(e.message); }
-}
-
 // ---------- 拍照打卡（遊戲內相機，不允許相簿上傳） ----------
 // 照片辨識：MobileNetV2 embedding cosine similarity（前端計算、
 // 伺服器依 method 選門檻判定：mobilenet 0.75）。離線實測夜間同點
@@ -1410,14 +1383,6 @@ $('camConfirm').onclick = async () => {
     $('camInfo').textContent = '❌ ' + e.message + '（任務時間內可無限重拍）';
     toast(e.message);
   } finally { $('camConfirm').disabled = false; }
-};
-$('simCheckinBtn').onclick = () => doCheckin(true);
-$('simPosBtn').onclick = () => {
-  if (state && state.me.mission) {
-    simPos = { lat: state.me.mission.lat, lng: state.me.mission.lng };
-    myPos = simPos; lastPosSent = 0; sendPosition(simPos); updateMyMarker();
-    toast('🛠 模擬位置已設到任務點');
-  } else toast('目前沒有任務');
 };
 $('infectBtn').onclick = () => {
   $('catcherFallback').classList.add('hidden');
